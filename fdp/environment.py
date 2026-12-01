@@ -114,9 +114,13 @@ def _generic_config(handle=None) -> dict:
             "X509_CERT_FILE": str(env_dir / "ssl" / "cacert.pem"),
         })
 
-    # MDSplus TDI search path — only with an mds_tree locator.
+    # MDSplus TDI search path — only with an mds_tree locator. MDSplus takes
+    # the first match along the path, so TDI a device package installs under
+    # share/fdp/tdi replaces mdsplus's own copy of a function.
     if "mds_tree" in kinds:
-        config["MDS_PATH"] = str(env_dir / "tdi")
+        site_tdi = env_dir / "share" / "fdp" / "tdi"
+        tdi = [site_tdi] if site_tdi.is_dir() else []
+        config["MDS_PATH"] = ";".join(str(p) for p in tdi + [env_dir / "tdi"])
 
     # PTData library hookup — only with a ptdata_indexed locator.
     if "ptdata_indexed" in kinds:
