@@ -137,8 +137,9 @@ def _generic_config(handle=None) -> dict:
 def _tokamak_env(handle) -> dict[str, str]:
     """Derive tokamak-specific env vars from a TokamakHandle's locators.
 
-    Output mirrors the legacy Device.to_env() for D3D byte-for-byte —
-    pinned by test_env_parity.py.
+    The D3D output is pinned by test_env_parity.py: the legacy
+    Device.to_env() values, except default_tree_path, which is in the
+    mdsip-pelican form since 0.14.0.
     """
     out: dict[str, str] = {}
     delim = handle.extra_env.get("SYS_D3_DELIM", ";")
