@@ -26,7 +26,7 @@ import warnings
 from pathlib import Path
 
 from . import auth
-from .mds_path import mds_tree_path
+from fdp_schema import mds_tree_path
 
 # Selection moved to fdp/devices.py; re-exported so existing imports of
 # `fdp.environment._resolve_device_handle` (cli.py, tests, downstream shims

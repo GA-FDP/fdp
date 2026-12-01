@@ -99,7 +99,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/fastapi-core-0.165.0-pyh5ded981_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/fastar-0.12.0-py312hb5aec0e_3.conda
       - conda: https://conda.anaconda.org/ga-fdp/noarch/fdp-0.12.4-pyh4616a5c_0.conda
-      - conda: https://conda.anaconda.org/ga-fdp/label/staging/noarch/fdp-schema-0.4.0-pyh4616a5c_0.conda
+      - conda: https://conda.anaconda.org/ga-fdp/label/staging/noarch/fdp-schema-0.5.0-pyh4616a5c_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/ffmpeg-9.1.0-gpl_hac98dcb_900.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/ffmpy-1.0.0-pyh017c687_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/filelock-4.3.2-pyh5ded981_0.conda
@@ -620,7 +620,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/fastapi-core-0.165.0-pyh5ded981_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/fastar-0.12.0-py312he664ba8_3.conda
       - conda: https://conda.anaconda.org/ga-fdp/noarch/fdp-0.5.1-pyh4616a5c_0.conda
-      - conda: https://conda.anaconda.org/ga-fdp/label/staging/noarch/fdp-schema-0.4.0-pyh4616a5c_0.conda
+      - conda: https://conda.anaconda.org/ga-fdp/label/staging/noarch/fdp-schema-0.5.0-pyh4616a5c_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/ffmpeg-9.1.0-gpl_h3900d2c_100.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/ffmpy-1.0.0-pyh017c687_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/filelock-4.3.2-pyh5ded981_0.conda
@@ -2768,17 +2768,17 @@ packages:
   license: Apache-2.0
   size: 164553
   timestamp: 1786021157423
-- conda: https://conda.anaconda.org/ga-fdp/label/staging/noarch/fdp-schema-0.4.0-pyh4616a5c_0.conda
-  sha256: d94e2210642236d97d3bfcfbcf3fe6ef94d2cc3fd142231b6256770b8297decb
-  md5: 6b8904712667852914f17938f84ef39e
+- conda: https://conda.anaconda.org/ga-fdp/label/staging/noarch/fdp-schema-0.5.0-pyh4616a5c_0.conda
+  sha256: 77cd7401f0b42dd34aa8823296d064eaa816a06af48842b4468985c9e7608e30
+  md5: dbc0e298075228a443bd3b281fd6ad9a
   depends:
   - python >=3.11
   - pydantic >=2
   - pyyaml
   - python
   license: Apache-2.0
-  size: 23256
-  timestamp: 1796138626676
+  size: 24752
+  timestamp: 1796140267259
 - conda: https://conda.anaconda.org/conda-forge/linux-64/ffmpeg-9.1.0-gpl_hac98dcb_900.conda
   sha256: e3a957ad108bddfd78bd2b03f7bd67c581520d8a92de1bf48fba4f047de40400
   md5: c767293cccf2ec13f0a0281540da6a06

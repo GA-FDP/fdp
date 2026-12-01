@@ -27,7 +27,7 @@ import os as _os
 
 from .catalog import catalog
 from .environment import setup_environment, apply_environment
-from .mds_path import mds_tree_path
+from fdp_schema import mds_tree_path
 from . import _version
 
 __version__ = _version.get_versions()["version"]

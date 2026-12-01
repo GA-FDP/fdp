@@ -32,9 +32,9 @@ versioneer = "*"
 toksearch = ">=2.7.3"
 # Phase 1 catalog migration: fdp.catalog loads tokamak YAMLs validated
 # by fdp-schema. Available on the ga-fdp channel. 0.4.0 adds the mdsip
-# locator kind that FDP_MDSIP_URL comes from; it sits in ga-fdp/label/staging
-# until a bless promotes it, hence that channel.
-fdp-schema = ">=0.4.0"
+# locator kind that FDP_MDSIP_URL comes from, and 0.5.0 mds_tree_path; it sits
+# in ga-fdp/label/staging until a bless promotes it, hence that channel.
+fdp-schema = ">=0.5.0"
 # Dev-env-only: the two device contributors are pulled in solely so
 # tests/test_composition.py::TestRealCatalogHasNoConflicts actually runs
 # (composes the real d3d + mast catalogs) instead of skipping. They are NOT

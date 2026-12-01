@@ -34,8 +34,9 @@ requirements:
     # plugin set coherent.
     - xrdcl-pelican-fdp
     - pelicanplatform >=7.24.3,<8
-    # >=0.4.0: the mdsip locator kind (FDP_MDSIP_URL).
-    - fdp-schema >=0.4.0
+    # >=0.5.0: the mdsip locator kind (FDP_MDSIP_URL, 0.4.0) and
+    # mds_tree_path (0.5.0), which fdp re-exports.
+    - fdp-schema >=0.5.0
     # >=2.19.0: `fdp snapshot save|verify` name and check the d3drdb
     # snapshot through toksearch.sql.snapshot (resolve, verify_files),
     # and an older toksearch refuses the fdp-snapshot/2 files this writes.
