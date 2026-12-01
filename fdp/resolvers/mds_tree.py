@@ -54,6 +54,7 @@ class MdsTreeResolver:
         return [_expand_mds_template(t, shot) for t in self.model.search_path]
 
     def joined_path(self, shot: int, delim: str = ";") -> str:
-        """Return the URLs joined by `delim` — the form MDSplus's
-        `default_tree_path` env var expects."""
+        """Return the concrete URLs joined by `delim`, one per search-path
+        entry. (default_tree_path itself uses fdp.mds_tree_path's merged
+        form.)"""
         return delim.join(self.urls_for(shot))
