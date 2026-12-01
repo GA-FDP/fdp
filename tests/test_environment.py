@@ -99,7 +99,7 @@ class TestSetupEnvironment(unittest.TestCase):
                   "OMP_NUM_THREADS", "XRD_PELICANUSEAUTHHEADERS",
                   "XRD_CURLDISABLEPREFETCH", "XRD_PLUGINCONFDIR",
                   "X509_CERT_FILE", "MDS_PATH", "PTDATA_LOC",
-                  "PTDATA_LIBRARY", "PTDATA_PLUGIN_LIB"):
+                  "PTDATA_LIBRARY", "PTDATA_PLUGIN_LIB", "PTD3D_LIBRARY"):
             self._saved[k] = os.environ.pop(k, None)
         # Patch the catalog entry points to provide a fake d3d tokamak.
         ep = _make_catalog_ep("d3d", _D3D_TEST_YAML)
@@ -264,7 +264,7 @@ class TestGenericConfigParity(unittest.TestCase):
         "XRDCP_ALLOW_HTTP", "XRD_PELICANUSEAUTHHEADERS",
         "XRD_CURLDISABLEPREFETCH", "XRD_PLUGINCONFDIR", "X509_CERT_FILE",
         "MDS_PATH", "PTDATA_LOC", "PTDATA_LIBRARY", "PTDATA_PLUGIN_LIB",
-        "TDSVER",
+        "PTD3D_LIBRARY", "TDSVER",
     }
 
     def setUp(self):
@@ -317,6 +317,7 @@ class TestGenericConfigParity(unittest.TestCase):
                 self.assertEqual(Path(config["PTDATA_LIBRARY"]).name, f"libd3{ext}")
                 self.assertEqual(Path(config["PTDATA_PLUGIN_LIB"]).name,
                                  f"libjson_index_plugin{ext}")
+                self.assertEqual(Path(config["PTD3D_LIBRARY"]).name, f"libptd3d{ext}")
 
 
 class TestMastCleanEnv(unittest.TestCase):
@@ -325,7 +326,7 @@ class TestMastCleanEnv(unittest.TestCase):
     _XROOTD_PTDATA_KEYS = (
         "XRDCP_ALLOW_HTTP", "XRD_PELICANUSEAUTHHEADERS",
         "XRD_CURLDISABLEPREFETCH", "XRD_PLUGINCONFDIR", "X509_CERT_FILE",
-        "PTDATA_LOC", "PTDATA_LIBRARY", "PTDATA_PLUGIN_LIB",
+        "PTDATA_LOC", "PTDATA_LIBRARY", "PTDATA_PLUGIN_LIB", "PTD3D_LIBRARY",
         "MDS_PATH", "TDSVER", "default_tree_path", "PTDATA_JSON_INDEX_DIR",
     )
 

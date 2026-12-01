@@ -115,8 +115,9 @@ def _generic_config(handle=None) -> dict:
         })
 
     # MDSplus TDI search path — only with an mds_tree locator. MDSplus takes
-    # the first match along the path, so TDI a device package installs under
-    # share/fdp/tdi replaces mdsplus's own copy of a function.
+    # the first match along the path, so mdsip-fdp's PTDATA2/PTHEAD2 under
+    # share/fdp/tdi replace the copies in mdsplus's tdi/d3d, which stock TDI
+    # cannot compile.
     if "mds_tree" in kinds:
         site_tdi = env_dir / "share" / "fdp" / "tdi"
         tdi = [site_tdi] if site_tdi.is_dir() else []
@@ -128,6 +129,8 @@ def _generic_config(handle=None) -> dict:
         config.update({
             "PTDATA_LOC": os.getenv("PTDATA_LOC", "1"),
             "PTDATA_LIBRARY": str(lib_dir / f"libd3{shlib}"),
+            # mdsip-fdp's PTDATA2/PTHEAD2 TDI (share/fdp/tdi) BUILD_CALL this.
+            "PTD3D_LIBRARY": str(lib_dir / f"libptd3d{shlib}"),
             "PTDATA_PLUGIN_LIB": str(lib_dir / f"libjson_index_plugin{shlib}"),
         })
 
