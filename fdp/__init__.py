@@ -19,6 +19,7 @@ Public surface:
 - ``catalog``: Tokamak catalog singleton (fdp_schema.catalogs entry points).
 - ``setup_environment(device=None, bearer_token=None)``: apply FDP env
   vars to ``os.environ`` for the chosen tokamak.
+- ``mds_tree_path(entries)``: MDSplus search path in mdsip-pelican form.
 - ``FdpFileSystem``: XRootD wrapper used by ``fdp ls``.
 """
 
@@ -26,6 +27,7 @@ import os as _os
 
 from .catalog import catalog
 from .environment import setup_environment, apply_environment
+from .mds_path import mds_tree_path
 from . import _version
 
 __version__ = _version.get_versions()["version"]
@@ -58,6 +60,7 @@ __all__ = [
     "catalog",
     "setup_environment",
     "apply_environment",
+    "mds_tree_path",
     "FdpFileSystem",
     "main_logo_path",
     "__version__",
