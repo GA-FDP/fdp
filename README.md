@@ -49,7 +49,7 @@ against the FDP stack:
 fdp-cli query "Fetch ip for shot 200000 and report the peak current in MA."
 fdp-cli chat                # interactive terminal session
 fdp-cli chat --gui          # local Gradio GUI (--no-browser to skip the tab)
-fdp-cli backends         # list available LLM backends/presets
+fdp-cli backends            # list available LLM backends/presets
 ```
 
 Both accept `--backend`, `--model`, and `-n/--max-iterations`. Backend
