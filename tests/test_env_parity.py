@@ -19,11 +19,14 @@ import unittest
 
 # Captured 2026-06-01 from D3D_DEVICE.to_env(). Do not edit casually.
 EXPECTED_D3D_ENV = {
+    # mdsip-pelican form since fdp 0.14.0: one entry per server, the object
+    # paths joined with '|' (retire-mdsplus-xrdcl spec, component 1).
     "default_tree_path": (
-        "pelican://osg-htc.org:443/fdp-d3d/archives/mdsplus/codes/~t/~j~i/~h~g/~f~e/~d~c;"
-        "pelican://osg-htc.org:443/fdp-d3d/archives/mdsplus/usershots/~t;"
-        "pelican://osg-htc.org:443/fdp-d3d/archives/mdsplus/models/~t;"
-        "pelican://osg-htc.org:443/fdp-d3d/archives/mdsplus/shots/~t/~f~e/~d~c"
+        "pelican://osg-htc.org:443::"
+        "/fdp-d3d/archives/mdsplus/codes/~t/~j~i/~h~g/~f~e/~d~c|"
+        "/fdp-d3d/archives/mdsplus/usershots/~t|"
+        "/fdp-d3d/archives/mdsplus/models/~t|"
+        "/fdp-d3d/archives/mdsplus/shots/~t/~f~e/~d~c"
     ),
     "PTDATA_JSON_INDEX_DIR": (
         "pelican://osg-htc.org:443/fdp-d3d/archives/index/json"

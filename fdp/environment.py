@@ -26,6 +26,7 @@ import warnings
 from pathlib import Path
 
 from . import auth
+from .mds_path import mds_tree_path
 
 # Selection moved to fdp/devices.py; re-exported so existing imports of
 # `fdp.environment._resolve_device_handle` (cli.py, tests, downstream shims
@@ -142,13 +143,17 @@ def _tokamak_env(handle) -> dict[str, str]:
     out: dict[str, str] = {}
     delim = handle.extra_env.get("SYS_D3_DELIM", ";")
 
-    # default_tree_path = delim-joined search_path entries from all
-    # mds_tree locators (v1: one per tokamak, but the schema permits more).
+    # default_tree_path: every mds_tree locator's search path, with each
+    # server's paths merged into one `server::a|b` entry for mdsip-pelican.
     mds = [l for l in handle.schema.locators if l.kind == "mds_tree"]
     if mds:
-        out["default_tree_path"] = delim.join(
-            p for m in mds for p in m.search_path
-        )
+        out["default_tree_path"] = mds_tree_path(
+            [p for m in mds for p in m.search_path], delim)
+
+    # The origin's mdsip relay, which toksearch prefers to reading tree files.
+    mdsip = [l for l in handle.schema.locators if l.kind == "mdsip"]
+    if mdsip:
+        out["FDP_MDSIP_URL"] = mdsip[0].url
 
     # PTDATA_JSON_INDEX_DIR — last ptdata_indexed wins if multiple.
     # When that locator carries an index_pattern, index_dir is the PARENT

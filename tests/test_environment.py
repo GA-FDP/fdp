@@ -24,6 +24,8 @@ import warnings
 from pathlib import Path
 from unittest import mock
 
+from test_capabilities import CatalogFixture
+
 
 def _unexpired_jwt(lifetime=86400):
     h = _b64.urlsafe_b64encode(b'{"alg":"none"}').rstrip(b"=").decode()
@@ -404,6 +406,59 @@ class TestPtDataIndexPatternEnv(unittest.TestCase):
         env = self._env_for(yaml_no_pattern)
         self.assertTrue(env["PTDATA_JSON_INDEX_DIR"].endswith("idx"))
         self.assertNotIn("PTDATA_JSON_INDEX_PATTERN", env)
+
+
+_MDSIP_YAML = """\
+schema_version: 1
+name: d3d
+description: test d3d with an mdsip relay
+locators:
+  - kind: mds_tree
+    name: main
+    transport: pelican
+    search_path:
+      - pelican://test:443/fdp-d3d/codes/~t
+      - pelican://test:443/fdp-d3d/shots/~t
+    auth: { kind: bearer_token, env: BEARER_TOKEN }
+  - kind: mdsip
+    name: main
+    url: fdp://origin.example:8443/mdsip
+    auth: { kind: bearer_token, env: BEARER_TOKEN }
+"""
+
+_NO_MDSIP_YAML = """\
+schema_version: 1
+name: cmod
+description: test cmod, tree files only
+locators:
+  - kind: mds_tree
+    name: main
+    transport: pelican
+    search_path: [pelican://test:443/fdp-cmod/~t]
+"""
+
+
+class TestMdsipLocator(CatalogFixture):
+    YAMLS = (("d3d", _MDSIP_YAML), ("cmod", _NO_MDSIP_YAML))
+
+    def _env(self, name):
+        from fdp.catalog import catalog
+        from fdp.environment import _tokamak_env
+        return _tokamak_env(catalog[name])
+
+    def test_mdsip_locator_exports_its_url(self):
+        self.assertEqual(self._env("d3d")["FDP_MDSIP_URL"],
+                         "fdp://origin.example:8443/mdsip")
+
+    def test_no_mdsip_locator_no_url(self):
+        self.assertNotIn("FDP_MDSIP_URL", self._env("cmod"))
+
+    def test_tree_path_is_one_entry_per_server(self):
+        self.assertEqual(
+            self._env("d3d")["default_tree_path"],
+            "pelican://test:443::/fdp-d3d/codes/~t|/fdp-d3d/shots/~t")
+        self.assertEqual(self._env("cmod")["default_tree_path"],
+                         "pelican://test:443::/fdp-cmod/~t")
 
 
 if __name__ == "__main__":
