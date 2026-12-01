@@ -56,3 +56,24 @@ class TestModuleEntryPoint(unittest.TestCase):
         import fdp.__main__ as entry
 
         self.assertIs(entry.main, main)
+
+
+class TestDeprecatedFdpScript(unittest.TestCase):
+    """`fdp` is the pre-0.15.0 name of `fdp-cli`, kept for one release."""
+
+    def test_warns_on_stderr_then_runs_the_cli(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest import mock
+
+        from fdp import cli
+
+        err, out = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "main") as main, \
+                redirect_stderr(err), redirect_stdout(out):
+            cli.main_deprecated(["env"])
+        main.assert_called_once_with(["env"])
+        self.assertIn("fdp-cli", err.getvalue())
+        self.assertIn("deprecated", err.getvalue())
+        # stdout stays clean: `eval $(fdp env)` must keep working.
+        self.assertEqual(out.getvalue(), "")

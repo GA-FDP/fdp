@@ -17,8 +17,9 @@ The console script is ``fdp-cli``. It was ``fdp`` until 0.15.0, but graphviz
 ships one of its layout engines at ``bin/fdp`` and conda has no conflict
 detection for that: whichever package linked last owned the file. 0.6.0 to
 0.14.x kept ``fdp`` by making graphviz a run dependency so link order put us
-last; conda-forge does not accept a package that relies on clobbering
-another's file, so 0.15.0 renamed the script instead.
+last. conda-forge does not accept a package that relies on clobbering
+another's file, so 0.15.0 adds ``fdp-cli`` and keeps ``fdp`` as a deprecated
+alias that warns, and 0.16.0 removes it along with the graphviz dependency.
 
 ``python -m fdp`` resolves through the installed package rather than ``PATH``,
 so it cannot be shadowed at all. Prefer it in scripts and documentation that

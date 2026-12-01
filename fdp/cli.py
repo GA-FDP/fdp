@@ -785,5 +785,17 @@ def main(argv=None) -> None:
         sys.exit(1)
 
 
+def main_deprecated(argv=None) -> None:
+    """The `fdp` console script: `fdp-cli` under its pre-0.15.0 name.
+
+    graphviz owns bin/fdp, so 0.16.0 drops this name. Until then it warns on
+    stderr and runs the CLI unchanged, so `eval $(fdp env)` still works.
+    """
+    print("fdp: the `fdp` command is deprecated and will be removed in fdp "
+          "0.16.0; use `fdp-cli` (same arguments) or `python -m fdp`.",
+          file=sys.stderr)
+    main(argv)
+
+
 if __name__ == "__main__":
     main()

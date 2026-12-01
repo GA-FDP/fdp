@@ -1,7 +1,8 @@
 # fdp
 
-The command-line tool is `fdp-cli` (named `fdp` before 0.15.0; graphviz ships a
-`bin/fdp`). `python -m fdp` runs the same CLI.
+The command-line tool is `fdp-cli`. `python -m fdp` runs the same CLI. The old name,
+`fdp`, still works in 0.15.x but prints a deprecation warning, and is removed in 0.16.0:
+graphviz also installs a `bin/fdp`.
 
 ## Authentication
 
