@@ -288,6 +288,25 @@ class TestGenericConfigParity(unittest.TestCase):
             self._EXPECTED_GENERIC_KEYS,
         )
 
+    def _mds_path_in(self, env_dir):
+        from fdp.catalog import catalog
+        with mock.patch("fdp.environment.sys.executable",
+                        str(env_dir / "bin" / "python")):
+            return _generic_config(catalog["d3d"])["MDS_PATH"]
+
+    def test_mds_path_is_env_tdi_without_site_tdi(self):
+        with tempfile.TemporaryDirectory() as d:
+            env_dir = Path(d)
+            self.assertEqual(self._mds_path_in(env_dir), str(env_dir / "tdi"))
+
+    def test_site_tdi_comes_before_env_tdi(self):
+        with tempfile.TemporaryDirectory() as d:
+            env_dir = Path(d)
+            site = env_dir / "share" / "fdp" / "tdi"
+            site.mkdir(parents=True)
+            self.assertEqual(self._mds_path_in(env_dir),
+                             f"{site};{env_dir / 'tdi'}")
+
     def test_ptdata_library_suffix_follows_platform(self):
         from fdp.catalog import catalog
         handle = catalog["d3d"]
