@@ -104,12 +104,12 @@ def get_valid_token(handle, explicit=None) -> "str | None":
     if env_tok:
         # Trust an env-provided token verbatim UNLESS it decodes to an expired
         # JWT: a stale exported BEARER_TOKEN otherwise silently shadows a fresh
-        # `fdp login` and yields a confusing 401 downstream.
+        # `fdp-cli login` and yields a confusing 401 downstream.
         if _is_expired_jwt(env_tok):
             warnings.warn(
                 f"${env_var} is set but its token is expired; ignoring it and "
                 f"falling back to the cached/refreshed token. Unset {env_var} "
-                "or run `fdp login` to use a fresh token.")
+                "or run `fdp-cli login` to use a fresh token.")
         else:
             return env_tok
     cached = _read_token_file(_cache_path(handle))
@@ -122,7 +122,7 @@ def get_valid_token(handle, explicit=None) -> "str | None":
             return legacy
         warnings.warn(
             f"{legacy_path} exists but is expired or not a valid JWT; "
-            "run `fdp login` to refresh.")
+            "run `fdp-cli login` to refresh.")
     return None
 
 
@@ -397,7 +397,7 @@ def _pelican_get_token(pelican_root: str, *, write: bool = False,
     pelican is run under a pseudo-terminal (see _run_in_pty) so its
     stdout-is-a-TTY gate is satisfied and a fresh interactive consent can
     proceed when the cached refresh token has expired -- the case where
-    piping stdout would make `fdp login` fail with "must be run in a
+    piping stdout would make `fdp-cli login` fail with "must be run in a
     terminal".
     """
     pelican = shutil.which("pelican")
@@ -518,7 +518,7 @@ def warn_if_expiring(handle, token) -> None:
     # Only the login cache is ours to renew: $BEARER_TOKEN and an explicit
     # token take precedence over it, so a new login would not replace them.
     if token == _read_token_file(_cache_path(handle)):
-        message += (f" `fdp login --fresh --device {name}` issues a "
+        message += (f" `fdp-cli login --fresh --device {name}` issues a "
                     "full-lifetime token.")
     warnings.warn(message)
 
@@ -535,7 +535,7 @@ def ensure_token(handle, explicit=None, *, interactive=None) -> "str | None":
     """get_valid_token(); if nothing usable and auto-login is allowed +
     possible, run login() and re-resolve. Warns and returns None when it
     cannot acquire. interactive=None auto-detects via TTY; callers may
-    force True/False (e.g. `fdp env` passes False)."""
+    force True/False (e.g. `fdp-cli env` passes False)."""
     tok = get_valid_token(handle, explicit)
     if tok is not None:
         return tok
@@ -543,11 +543,11 @@ def ensure_token(handle, explicit=None, *, interactive=None) -> "str | None":
         return None
     if not _auto_login_allowed(interactive):
         if not os.environ.get("FDP_NO_AUTO_LOGIN"):
-            warnings.warn("No valid BEARER_TOKEN found; run `fdp login`.")
+            warnings.warn("No valid BEARER_TOKEN found; run `fdp-cli login`.")
         return None
     try:
         login(handle)
     except AuthError as exc:
-        warnings.warn(f"Automatic login failed: {exc}. Run `fdp login`.")
+        warnings.warn(f"Automatic login failed: {exc}. Run `fdp-cli login`.")
         return None
     return get_valid_token(handle, explicit)

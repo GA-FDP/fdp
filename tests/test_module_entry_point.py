@@ -13,11 +13,9 @@
 # limitations under the License.
 """`python -m fdp` must stay reachable.
 
-The `fdp` console script is not always reachable: graphviz installs its
-force-directed layout engine at the same `bin/fdp` path, conda records graphviz
-as the owner, and graphviz wins. Any environment with cmflib pulls graphviz
-transitively, so `fdp run` there invokes a layout tool. `python -m fdp`
-resolves through the package rather than PATH.
+It is the entry point that resolves through the package rather than PATH, and
+the one scripts can use whatever the console script is called (`fdp` before
+0.15.0, `fdp-cli` since).
 """
 
 import subprocess

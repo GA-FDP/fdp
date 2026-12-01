@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""XRootD filesystem wrapper used by `fdp ls`."""
+"""XRootD filesystem wrapper used by `fdp-cli ls`."""
 
 from pathlib import Path
 

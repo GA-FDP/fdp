@@ -301,7 +301,7 @@ class TestLsPelicanShortcutRequiresOrigin(CatalogFixture):
     independent optional fields in fdp_schema -- a device can declare the
     former without the latter (mast's real catalog entry has neither, but
     nothing stops a future device from having only `pelican_root`). If the
-    shortcut trusted a pelican_root match alone, `fdp ls` on such a device's
+    shortcut trusted a pelican_root match alone, `fdp-cli ls` on such a device's
     URL would resolve to a handle with `origin_server is None` and crash
     inside `FdpFileSystem(None)` -- the exact bug this task removes for the
     no-URL case.
@@ -356,12 +356,12 @@ class TestGenuineAmbiguity(CatalogFixture):
         msg = str(ctx.exception)
         self.assertIn("d3d", msg)
         self.assertIn("devb", msg)
-        self.assertIn("fdp device use", msg)
+        self.assertIn("fdp-cli device use", msg)
 
     def test_hint_leads_with_the_per_invocation_remedy(self):
         # Spec D7: capability ambiguity is per-command, but FDP_DEFAULT_DEVICE
-        # and `fdp device use` are global -- following them to unstick
-        # `fdp ls` would silently stop `fdp env`/`fdp run` from composing
+        # and `fdp-cli device use` are global -- following them to unstick
+        # `fdp-cli ls` would silently stop `fdp-cli env`/`fdp-cli run` from composing
         # every installed device. The hint must lead with `--device` and label
         # the persistent remedies, so it does not set that trap.
         from fdp.devices import resolve_for_capability
@@ -369,10 +369,10 @@ class TestGenuineAmbiguity(CatalogFixture):
             resolve_for_capability("origin")
         msg = str(ctx.exception)
         self.assertLess(msg.index("--device"), msg.index("FDP_DEFAULT_DEVICE"))
-        self.assertLess(msg.index("--device"), msg.index("fdp device use"))
+        self.assertLess(msg.index("--device"), msg.index("fdp-cli device use"))
         self.assertIn("ALL commands", msg)
-        self.assertIn("`fdp env`/`fdp run`", msg)
-        # `fdp device use` alone doesn't say which file it writes.
+        self.assertIn("`fdp-cli env`/`fdp-cli run`", msg)
+        # `fdp-cli device use` alone doesn't say which file it writes.
         self.assertIn("~/.fdp/config.toml", msg)
 
     def test_explicit_selection_resolves_the_ambiguity(self):
@@ -442,7 +442,7 @@ class TestBadDeviceNames(CatalogFixture):
         self.assertIn("nosuch", str(ctx.exception))
 
     def test_empty_device_name_is_a_clear_error_not_a_bare_keyerror(self):
-        # `fdp -D "" env`: "" is falsy but not None, so it reaches lookup.
+        # `fdp-cli -D "" env`: "" is falsy but not None, so it reaches lookup.
         from fdp.devices import _resolve_device_handle
         with self.assertRaises(ValueError) as ctx:
             _resolve_device_handle("")
@@ -455,9 +455,9 @@ class TestBadDeviceNames(CatalogFixture):
 
 
 class TestNoDevicesInstalled(CatalogFixture):
-    """A bare fdp env with no contributor packages.
+    """A bare fdp-cli env with no contributor packages.
 
-    These assert the *type*, not just the message: `fdp chat`/`fdp query`
+    These assert the *type*, not just the message: `fdp-cli chat`/`fdp-cli query`
     degrade to a warning only for NoDevicesError, so a plain ValueError here
     would silently turn that degradation back into a hard exit. The message
     check alone cannot see the difference.

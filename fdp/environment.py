@@ -233,7 +233,7 @@ def apply_environment(config: dict, env: dict) -> None:
 def build_device_config(handle) -> dict:
     """Assemble the full env-var dict for a resolved device handle:
     generic (locator-gated) config merged with the tokamak's catalog env.
-    Shared by setup_environment() and the `fdp env` CLI so the printed env
+    Shared by setup_environment() and the `fdp-cli env` CLI so the printed env
     and the in-process env never drift."""
     config = _generic_config(handle)
     config.update(_tokamak_env(handle))
@@ -306,7 +306,7 @@ def _apply_tokens(handles, bearer_token, auto_login) -> None:
     The warning only fires on the non-interactive ``get_valid_token`` path.
     On the interactive ``ensure_token`` path (single bearer device +
     auto_login), ``ensure_token`` already warns for itself, so warning again
-    here would double up on the common ``fdp run`` case.
+    here would double up on the common ``fdp-cli run`` case.
     """
     bearers = [h for h in handles if auth.bearer_env(h) is not None]
     single = len(bearers) == 1
@@ -323,7 +323,7 @@ def _apply_tokens(handles, bearer_token, auto_login) -> None:
             suffix = "" if single else f" --device {handle.schema.name}"
             warnings.warn(
                 f"No valid bearer token for device "
-                f"'{handle.schema.name}'; run `fdp login{suffix}`."
+                f"'{handle.schema.name}'; run `fdp-cli login{suffix}`."
             )
 
 
@@ -402,5 +402,5 @@ def _warn_too_late_for_xrdcl(changed: list) -> None:
         "client had already started in this process, so XRootD will not see "
         "the change and MDSplus reads over Pelican will fail (TreeFOPENR). "
         "Call setup_environment() before importing toksearch, MDSplus, "
-        "ptdata or XRootD, or launch the process under `fdp run`.",
+        "ptdata or XRootD, or launch the process under `fdp-cli run`.",
         XrdClStartedWarning, stacklevel=3)

@@ -113,7 +113,7 @@ class TestGetValidToken(unittest.TestCase):
 
     def test_expired_jwt_env_var_ignored_falls_to_cache(self):
         # A stale exported BEARER_TOKEN must not shadow a freshly cached token
-        # (the trap that made `fdp login` appear to do nothing).
+        # (the trap that made `fdp-cli login` appear to do nothing).
         os.environ["BEARER_TOKEN"] = _make_jwt(-10)
         self.addCleanup(os.environ.pop, "BEARER_TOKEN", None)
         fresh = _make_jwt(3600)
@@ -437,7 +437,7 @@ class TestWarnIfExpiring(unittest.TestCase):
         msgs = self._warnings(self._cache(_make_jwt(3600 + 30)))
         self.assertEqual(len(msgs), 1)
         self.assertIn("1 h 0 min", msgs[0])
-        self.assertIn("fdp login --fresh --device d3d", msgs[0])
+        self.assertIn("fdp-cli login --fresh --device d3d", msgs[0])
 
     def test_long_token_is_silent(self):
         self.assertEqual(self._warnings(self._cache(_make_jwt(10 * 3600))), [])
@@ -456,11 +456,11 @@ class TestWarnIfExpiring(unittest.TestCase):
 
     def test_token_from_elsewhere_is_not_told_to_log_in(self):
         # $BEARER_TOKEN and --bearer-token win over the login cache, so
-        # `fdp login --fresh` would not replace them.
+        # `fdp-cli login --fresh` would not replace them.
         msgs = self._warnings(_make_jwt(3600 + 30))
         self.assertEqual(len(msgs), 1)
         self.assertIn("1 h 0 min", msgs[0])
-        self.assertNotIn("fdp login", msgs[0])
+        self.assertNotIn("fdp-cli login", msgs[0])
 
 
 class TestExtractToken(unittest.TestCase):

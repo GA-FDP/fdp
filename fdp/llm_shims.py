@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""`fdp chat` / `fdp query` shims into `toksearch.llm.cli`.
+"""`fdp-cli chat` / `fdp-cli query` shims into `toksearch.llm.cli`.
 
 These are `os.execvpe` shims: fdp's main process is replaced by a fresh
 `python -m toksearch.llm.cli {chat,query}` process, with os.environ

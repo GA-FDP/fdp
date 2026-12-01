@@ -28,7 +28,7 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.scripts]
-fdp = "fdp.cli:main"
+fdp-cli = "fdp.cli:main"
 
 # Ship the logos shipped under fdp/logos/ so consumers (notably the
 # toksearch chat GUI) can find the FDP brand image at runtime via

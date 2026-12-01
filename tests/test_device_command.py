@@ -1,7 +1,7 @@
 # Copyright 2024 General Atomics
 # Licensed under the Apache License, Version 2.0.
 
-"""The `fdp device` subcommand group."""
+"""The `fdp-cli device` subcommand group."""
 
 import contextlib
 import io

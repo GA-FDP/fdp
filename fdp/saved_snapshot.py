@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""`fdp snapshot` — saving, showing and checking a citable shot list.
+"""`fdp-cli snapshot` — saving, showing and checking a citable shot list.
 
 A *catalog* is the origin's published state, rebuilt by ingest. A **saved
 snapshot** is a file you keep: the shots you chose, the exact version of
@@ -40,11 +40,11 @@ def _ptdata():
     try:
         import ptdata
     except ImportError as exc:
-        sys.exit("`fdp snapshot` needs ptdata >= 2.10.0 ({}). Install it, or "
+        sys.exit("`fdp-cli snapshot` needs ptdata >= 2.10.0 ({}). Install it, or "
                  "use a device that has a versioned store.".format(exc))
     for name in ("build_snapshot", "snapshot_token", "verify_snapshot"):
         if not hasattr(ptdata, name):
-            sys.exit("this ptdata has no {}; `fdp snapshot` needs "
+            sys.exit("this ptdata has no {}; `fdp-cli snapshot` needs "
                      ">= 2.10.0.".format(name))
     return ptdata
 
@@ -130,7 +130,7 @@ def sql_locators(device=None):
 def resolve_sql_snapshots(locators):
     """`{locator name: snapshot id}` -- what a run here would read now.
 
-    An env pin (`FDP_SQL_SNAPSHOT_<NAME>`, from `fdp run` or a replay) wins,
+    An env pin (`FDP_SQL_SNAPSHOT_<NAME>`, from `fdp-cli run` or a replay) wins,
     else the newest published; the rule is toksearch's `resolve`. A locator
     that cannot be resolved stops the save: a snapshot that cannot name
     what a run would read must not be written without it.
@@ -273,4 +273,4 @@ def show(doc):
               "the catalog, so this citation needs that catalog to survive)")
     print()
     print("This proves the list is intact, not that the bytes match it.")
-    print("Run `fdp snapshot verify` for that.")
+    print("Run `fdp-cli snapshot verify` for that.")

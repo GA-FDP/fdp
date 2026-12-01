@@ -14,8 +14,8 @@
 
 """Unified multi-device resolution tests.
 
-Covers the shared resolver used by `fdp env`/`fdp run` (via
-``_resolve_device_handle``) and `fdp ls` (via ``_resolve_origin_server``).
+Covers the shared resolver used by `fdp-cli env`/`fdp-cli run` (via
+``_resolve_device_handle``) and `fdp-cli ls` (via ``_resolve_origin_server``).
 Resolution order: explicit flag > FDP_DEFAULT_DEVICE > ~/.fdp/config.toml
 [device].default > single-device auto-select > error.
 
@@ -70,7 +70,7 @@ def _make_catalog_ep(name: str, yaml_text: str):
 
 class TestUnifiedDeviceResolution(unittest.TestCase):
     """Two devices registered; nothing else installed. Exercises the shared
-    resolver and the `fdp ls` origin resolver identically."""
+    resolver and the `fdp-cli ls` origin resolver identically."""
 
     def setUp(self):
         # Isolate env vars that influence resolution.
@@ -116,7 +116,7 @@ class TestUnifiedDeviceResolution(unittest.TestCase):
             f'[device]\ndefault = "{device_name}"\n')
 
     # ------------------------------------------------------------------
-    # _resolve_device_handle (fdp env / fdp run)
+    # _resolve_device_handle (fdp-cli env / fdp-cli run)
     # ------------------------------------------------------------------
 
     def test_two_devices_nothing_set_raises_with_all_three_hints(self):
@@ -129,12 +129,12 @@ class TestUnifiedDeviceResolution(unittest.TestCase):
         self.assertIn("~/.fdp/config.toml", msg)
 
     def test_fdp_run_multidevice_succeeds_via_composition(self):
-        # Two devices registered and nothing selected: `fdp run` must now
+        # Two devices registered and nothing selected: `fdp-cli run` must now
         # compose both environments and succeed, because d3d and mast set
         # disjoint variables. Previously this exited 1.
         #
         # auth.ensure_token is patched because the fake d3d declares bearer
-        # auth, and `fdp run` sets auto_login=True: unpatched, this test would
+        # auth, and `fdp-cli run` sets auto_login=True: unpatched, this test would
         # reach the real interactive `pelican` consent flow. It previously
         # errored out before ever getting near auth.
         import contextlib
@@ -191,7 +191,7 @@ class TestUnifiedDeviceResolution(unittest.TestCase):
             _resolve_device_handle(None)
 
     # ------------------------------------------------------------------
-    # _resolve_origin_server (fdp ls) — must honor the same order
+    # _resolve_origin_server (fdp-cli ls) — must honor the same order
     # ------------------------------------------------------------------
 
     def test_ls_origin_honors_env_var(self):

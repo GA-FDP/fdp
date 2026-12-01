@@ -13,7 +13,7 @@
 # limitations under the License.
 """AI-assistant skill installation.
 
-`fdp skills install` copies SKILL.md files from registered skill
+`fdp-cli skills install` copies SKILL.md files from registered skill
 directories into the local AI assistant's config dir (Claude Code,
 Cursor, Codex). Skill directories are discovered via the
 `toksearch.llm.skills` entry-point group, which is the canonical group
