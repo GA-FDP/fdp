@@ -28,6 +28,8 @@ EXPECTED_D3D_ENV = {
         "/fdp-d3d/archives/mdsplus/models/~t|"
         "/fdp-d3d/archives/mdsplus/shots/~t/~f~e/~d~c"
     ),
+    # d3d.yaml's mdsip locator, from toksearch_d3d 0.18.2.
+    "FDP_MDSIP_URL": "fdp://fdp-d3d-origin.nationalresearchplatform.org:8443/mdsip",
     "PTDATA_JSON_INDEX_DIR": (
         "pelican://osg-htc.org:443/fdp-d3d/archives/index/json"
     ),
