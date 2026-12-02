@@ -15,6 +15,9 @@
 [workspace]
 name = "fdp"
 channels = ["ga-fdp", "ga-fdp/label/staging", "conda-forge"]
+# Staging carries newer builds of packages ga-fdp also has (toksearch,
+# toksearch_d3d, mdsip-fdp); strict priority would never look past ga-fdp.
+channel-priority = "disabled"
 platforms = ["linux-64", "osx-arm64"]
 
 [dependencies]
@@ -42,7 +45,7 @@ fdp-schema = ">=0.5.0"
 # them; the split's whole point is that fdp doesn't depend on device packages.
 # Without both present, the design's core safety property (registered devices'
 # envs never collide) is unverified in fdp's own CI.
-toksearch_d3d = "*"
+toksearch_d3d = ">=0.18.2"
 toksearch_mast = "*"
 
 [tasks]
