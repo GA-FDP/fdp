@@ -75,6 +75,10 @@ requirements:
     #
     # The test below is the guard. If it ever fails, this trick has stopped
     # working and the CLI needs renaming instead.
+    #
+    # It IS being renamed: 0.15.0 adds `fdp-cli` and keeps `fdp` as a
+    # deprecated alias, and 0.16.0 removes `fdp` and this dependency, since
+    # conda-forge does not accept a package that clobbers another's file.
     - graphviz
   run_constraints:
     # ptdata is optional (a public device like MAST needs none of it),
@@ -112,6 +116,12 @@ tests:
           fdp --help | grep -qE "\brun\b" || {
             echo "ERROR: 'fdp --help' does not look like the FDP CLI:"; fdp --help | head -5; exit 1; }
           echo "OK: bin/fdp is the FDP CLI."
+        # The new name, and the deprecated one warning about it.
+        - |
+          set -e
+          fdp-cli --help | grep -qE "\brun\b"
+          fdp --help 2>&1 >/dev/null | grep -q "fdp-cli"
+          echo "OK: fdp-cli works; fdp warns"
         # The unclobberable fallback: even if bin/fdp is ever lost, this
         # entry point cannot be taken by another package.
         - |

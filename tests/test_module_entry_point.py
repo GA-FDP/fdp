@@ -13,11 +13,9 @@
 # limitations under the License.
 """`python -m fdp` must stay reachable.
 
-The `fdp` console script is not always reachable: graphviz installs its
-force-directed layout engine at the same `bin/fdp` path, conda records graphviz
-as the owner, and graphviz wins. Any environment with cmflib pulls graphviz
-transitively, so `fdp run` there invokes a layout tool. `python -m fdp`
-resolves through the package rather than PATH.
+It is the entry point that resolves through the package rather than PATH, and
+the one scripts can use whatever the console script is called (`fdp` before
+0.15.0, `fdp-cli` since).
 """
 
 import subprocess
@@ -58,3 +56,24 @@ class TestModuleEntryPoint(unittest.TestCase):
         import fdp.__main__ as entry
 
         self.assertIs(entry.main, main)
+
+
+class TestDeprecatedFdpScript(unittest.TestCase):
+    """`fdp` is the pre-0.15.0 name of `fdp-cli`, kept for one release."""
+
+    def test_warns_on_stderr_then_runs_the_cli(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest import mock
+
+        from fdp import cli
+
+        err, out = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "main") as main, \
+                redirect_stderr(err), redirect_stdout(out):
+            cli.main_deprecated(["env"])
+        main.assert_called_once_with(["env"])
+        self.assertIn("fdp-cli", err.getvalue())
+        self.assertIn("deprecated", err.getvalue())
+        # stdout stays clean: `eval $(fdp env)` must keep working.
+        self.assertEqual(out.getvalue(), "")

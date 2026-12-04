@@ -69,7 +69,7 @@ class TestWhatReachesTheEnvironment(unittest.TestCase):
         self.assertEqual(env[catalog.VAR], "catalog_USER")
 
     def test_the_store_root_is_taken_from_the_environment(self):
-        # `fdp run` composes the device env first, so the root is in there
+        # `fdp-cli run` composes the device env first, so the root is in there
         # rather than passed alongside.
         with mock.patch.object(catalog, "_newest", return_value=NEWER) as n:
             catalog.apply_flag({"FDP_STORE_ROOT": ROOT}, "latest")
@@ -98,7 +98,7 @@ class TestDescribe(unittest.TestCase):
 
 class TestCatalogPath(unittest.TestCase):
     def test_a_federation_url_becomes_a_namespace_path(self):
-        # `fdp ls` addresses the origin by namespace path, not federation URL.
+        # `fdp-cli ls` addresses the origin by namespace path, not federation URL.
         self.assertEqual(catalog.catalog_path(ROOT), "/fdp-d3d/catalog")
 
     def test_a_trailing_slash_does_not_double(self):
@@ -137,7 +137,7 @@ class TestTheOldSpellingsAreRefused(unittest.TestCase):
     """B7b rule 10: refused, not ignored.
 
     `--snapshot` survives the rename meaning a saved-snapshot FILE, and
-    `fdp catalog` takes a name that was a deprecated alias for `fdp device`.
+    `fdp-cli catalog` takes a name that was a deprecated alias for `fdp-cli device`.
     Both would otherwise do something quietly wrong.
     """
 
@@ -159,7 +159,7 @@ class TestTheOldSpellingsAreRefused(unittest.TestCase):
         self.assertIn("catalog_20260907T232802Z", err)
 
     def test_run_snapshot_with_a_path_points_at_from_snapshot(self):
-        # A saved snapshot pins a version per shot. `fdp run` composes an
+        # A saved snapshot pins a version per shot. `fdp-cli run` composes an
         # environment for a command that chooses its own shots, so it has
         # nowhere to put that mapping -- the refusal has to hand the user
         # the call that does work, or they are simply stuck.
@@ -180,7 +180,7 @@ class TestTheOldSpellingsAreRefused(unittest.TestCase):
     def test_fdp_catalog_list_names_fdp_device(self):
         code, err = self._run(["catalog", "list"])
         self.assertNotEqual(code, 0)
-        self.assertIn("fdp device list", err)
+        self.assertIn("fdp-cli device list", err)
 
 
 if __name__ == "__main__":

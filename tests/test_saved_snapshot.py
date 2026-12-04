@@ -1,4 +1,4 @@
-"""`fdp snapshot` — building, showing and verifying a saved snapshot.
+"""`fdp-cli snapshot` — building, showing and verifying a saved snapshot.
 
 No device package needed: these exercise argument handling and the document,
 not the origin. The `needs_d3d` guard in test_env_parity.py exists because
@@ -154,7 +154,7 @@ class TestShow(unittest.TestCase):
         # so is the difference between a summary and a false assurance.
         #
         # Asserting only that "verify" appears was too weak: the pointer to
-        # `fdp snapshot verify` also contains that word, so deleting the
+        # `fdp-cli snapshot verify` also contains that word, so deleting the
         # caveat itself changed nothing observable.
         buf = io.StringIO()
         with mock.patch.object(ss, "_token", lambda d: "deadbeef"), \
@@ -183,7 +183,7 @@ class TestItRestartsWithTheComposedEnvironment(unittest.TestCase):
     """Some subcommands read the store in THIS process, and that cannot work
     when the environment is composed in Python: libXrdCl and libfdpio read
     XRD_PLUGINCONFDIR and BEARER_TOKEN in their static initialisers, long
-    before `setup_environment` assigns to os.environ. `fdp catalog` reported
+    before `setup_environment` assigns to os.environ. `fdp-cli catalog` reported
     "no catalog found" against a healthy store because of it."""
 
     def _args(self, **kw):

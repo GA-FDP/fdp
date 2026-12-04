@@ -154,7 +154,7 @@ _SKIP_REASON = "toksearch_d3d fdp_schema.catalogs entry point not installed (run
 
 
 class TestCatalogCli(unittest.TestCase):
-    """Run the fdp catalog CLI subcommands and check output."""
+    """Run the fdp-cli catalog CLI subcommands and check output."""
 
     @unittest.skipUnless(
         bool(__import__("importlib.metadata", fromlist=["entry_points"])

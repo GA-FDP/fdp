@@ -13,16 +13,13 @@
 # limitations under the License.
 """Make the FDP CLI reachable as ``python -m fdp``.
 
-Graphviz ships one of its layout engines at ``bin/fdp``, the same path as our
-console script, and conda has no conflict detection for that: whichever
-package links last owns the file. Anything pulling graphviz in transitively
-(cmflib -> dvc -> pydot -> graphviz, i.e. the whole CMF provenance stack)
-could therefore replace the FDP CLI with a graph layout tool.
-
-Since 0.6.0 the recipe declares graphviz as a *run dependency* precisely so
-link order puts us last and bare ``fdp`` keeps working; a packaged test guards
-it. Renaming the console script remains the fallback if that ever stops
-holding, and so far it has not been needed.
+The console script is ``fdp-cli``. It was ``fdp`` until 0.15.0, but graphviz
+ships one of its layout engines at ``bin/fdp`` and conda has no conflict
+detection for that: whichever package linked last owned the file. 0.6.0 to
+0.14.x kept ``fdp`` by making graphviz a run dependency so link order put us
+last. conda-forge does not accept a package that relies on clobbering
+another's file, so 0.15.0 adds ``fdp-cli`` and keeps ``fdp`` as a deprecated
+alias that warns, and 0.16.0 removes it along with the graphviz dependency.
 
 ``python -m fdp`` resolves through the installed package rather than ``PATH``,
 so it cannot be shadowed at all. Prefer it in scripts and documentation that

@@ -27,9 +27,9 @@ from unittest import mock
 
 
 # Minimal catalog YAML for a fake d3d test tokamak. origin_server is set so
-# that capability-scoped commands (`fdp ls`) have a device to resolve to --
+# that capability-scoped commands (`fdp-cli ls`) have a device to resolve to --
 # the real d3d.yaml always sets it. The mds_tree locator declares bearer_token
-# auth for the same reason: `fdp login`/`fdp logout` are capability-scoped to
+# auth for the same reason: `fdp-cli login`/`fdp-cli logout` are capability-scoped to
 # bearer-auth devices, and the real d3d.yaml always sets this too (mirrors
 # tests/test_environment.py::_D3D_TEST_YAML and
 # tests/test_capabilities.py::_D3D_YAML).
@@ -220,9 +220,9 @@ class TestCliLs(unittest.TestCase):
 class TestCliDeviceListing(unittest.TestCase):
     """Tests for device listing.
 
-    These exercised `fdp catalog list|show`, a deprecated alias for
-    `fdp device`. B7b retired the alias and gave the name to the store's
-    published catalog, so they target `fdp device` -- the form that was
+    These exercised `fdp-cli catalog list|show`, a deprecated alias for
+    `fdp-cli device`. B7b retired the alias and gave the name to the store's
+    published catalog, so they target `fdp-cli device` -- the form that was
     always the documented one. The retirement itself is asserted in
     tests/test_catalog_pin.py.
     """
@@ -459,7 +459,7 @@ class TestCliLoginLogout(unittest.TestCase):
 
 class TestDeviceFlagPlacement(unittest.TestCase):
     """-D must work on either side of the subcommand, and must not leak into
-    the command `fdp run` executes."""
+    the command `fdp-cli run` executes."""
 
     def test_flag_before_subcommand(self):
         from fdp.cli import build_parser
@@ -597,7 +597,7 @@ class TestChatQueryEnvironment(unittest.TestCase):
         self.assertIn("token acquisition failed", buf.getvalue())
 
     def test_strict_subcommand_still_exits_on_missing_device(self):
-        """Regression guard: the new branch must not soften `fdp ls`."""
+        """Regression guard: the new branch must not soften `fdp-cli ls`."""
         from fdp import cli
         buf = io.StringIO()
         with ExitStack() as stack:
@@ -640,7 +640,7 @@ class TestChatQueryEnvironment(unittest.TestCase):
         ev.assert_not_called()
 
     def test_chat_device_after_subcommand(self):
-        """`fdp chat -D d3d` must work, not just `fdp -D d3d chat`.
+        """`fdp-cli chat -D d3d` must work, not just `fdp-cli -D d3d chat`.
 
         chat/query consume a device now, and an unknown one is a hard exit
         (test_chat_exits_on_unknown_device), so the flag is load-bearing
@@ -679,7 +679,7 @@ class TestChatQueryEnvironment(unittest.TestCase):
         ev.assert_called_once()
 
     def test_query_device_after_subcommand_keeps_the_query(self):
-        """`fdp query -D d3d "hi"` resolves the device *and* still delivers
+        """`fdp-cli query -D d3d "hi"` resolves the device *and* still delivers
         the query. `query`'s positional is a plain one rather than
         REMAINDER, so a preceding optional cannot swallow it -- assert that
         rather than trust it, since `run` needed a specific ordering."""

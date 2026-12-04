@@ -90,7 +90,7 @@ class TestWarnsWhenXrdClAlreadyStarted(unittest.TestCase):
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
                 setup_environment(device="d3d", bearer_token="s3cr3t-tok")
-        return [w for w in caught if "fdp run" in str(w.message)]
+        return [w for w in caught if "fdp-cli run" in str(w.message)]
 
     def test_warns_when_token_and_plugin_dir_arrive_late(self):
         hits = self._setup(started=True)
@@ -142,7 +142,7 @@ class TestWarnsWhenXrdClAlreadyStarted(unittest.TestCase):
 
 
 class TestCliSilencesWarning(unittest.TestCase):
-    """The CLI hands the env to a child (fdp run) or re-execs, so XrdCl in
+    """The CLI hands the env to a child (fdp-cli run) or re-execs, so XrdCl in
     the CLI process itself starting early is not the user's problem."""
 
     def test_fdp_env_does_not_surface_the_warning(self):

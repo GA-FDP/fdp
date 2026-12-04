@@ -121,7 +121,7 @@ class TestCompositionConflict(CatalogFixture):
             compose_device_config(active_handles())
         msg = str(ctx.exception)
         self.assertLess(msg.index("--device"), msg.index("FDP_DEFAULT_DEVICE"))
-        self.assertLess(msg.index("--device"), msg.index("fdp device use"))
+        self.assertLess(msg.index("--device"), msg.index("fdp-cli device use"))
         self.assertIn("ALL commands", msg)
         self.assertIn("~/.fdp/config.toml", msg)
 
@@ -164,7 +164,7 @@ class TestCompositionConflict(CatalogFixture):
         self.assertIn("PTDATA_JSON_INDEX_DIR", stderr.getvalue())
 
     def test_chat_exits_on_conflict_rather_than_warning(self):
-        """`fdp chat` sets up the environment best-effort: it warns and
+        """`fdp-cli chat` sets up the environment best-effort: it warns and
         continues when no device is installed at all. A real conflict between
         two installed devices is not that case -- it is a choice the user has
         to make -- so chat must still exit 1. Driven through the real

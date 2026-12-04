@@ -20,7 +20,7 @@ Public surface:
 - ``setup_environment(device=None, bearer_token=None)``: apply FDP env
   vars to ``os.environ`` for the chosen tokamak.
 - ``mds_tree_path(entries)``: MDSplus search path in mdsip-pelican form.
-- ``FdpFileSystem``: XRootD wrapper used by ``fdp ls``.
+- ``FdpFileSystem``: XRootD wrapper used by ``fdp-cli ls``.
 """
 
 import os as _os

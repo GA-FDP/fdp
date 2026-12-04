@@ -28,7 +28,9 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.scripts]
-fdp = "fdp.cli:main"
+fdp-cli = "fdp.cli:main"
+# Deprecated name, removed in 0.16.0: graphviz also installs bin/fdp.
+fdp = "fdp.cli:main_deprecated"
 
 # Ship the logos shipped under fdp/logos/ so consumers (notably the
 # toksearch chat GUI) can find the FDP brand image at runtime via

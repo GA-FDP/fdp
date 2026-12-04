@@ -17,7 +17,7 @@ The versioned store keeps every version of a shot, and a published
 catalog records which version was latest at one moment. "Latest" is therefore a
 lookup that moves, so a long run can read its early shots from one snapshot
 and its later ones from the next. Naming one makes a run reproducible, and
-`fdp run --catalog` is the form that needs nothing of the script it wraps.
+`fdp-cli run --catalog` is the form that needs nothing of the script it wraps.
 
 The value reaches the command as `FDP_STORE_CATALOG` — an environment
 variable because it has to survive `fork`, `spawn` and a worker on another
@@ -104,7 +104,7 @@ def apply_flag(env: dict, value, store_root: str = "") -> dict:
 def catalog_path(store_root: str) -> str:
     """The namespace path of the catalog directory under `store_root`.
 
-    `fdp ls` addresses the origin by namespace path, not by the federation
+    `fdp-cli ls` addresses the origin by namespace path, not by the federation
     URL, so the scheme and host come off: a store at
     `pelican://osg-htc.org:443/fdp-d3d` has its catalog at `/fdp-d3d/catalog`.
     A bare local path is already a namespace path and passes through.

@@ -116,10 +116,10 @@ def _reexec_with_composed_env(args) -> None:
     libfdpio read XRD_PLUGINCONFDIR and BEARER_TOKEN in their static
     initialisers, which have already run by the time `setup_environment`
     assigns to `os.environ`. The variables are then present and have no
-    effect -- `fdp catalog` reported "no catalog found" against a perfectly
+    effect -- `fdp-cli catalog` reported "no catalog found" against a perfectly
     healthy store.
 
-    `fdp run` never had the problem: it spawns a child, and a child starts
+    `fdp-cli run` never had the problem: it spawns a child, and a child starts
     with the whole environment. This gives the in-process subcommands the
     same footing by becoming that child.
 
@@ -143,14 +143,14 @@ def refuse_renamed_spellings(args) -> None:
     "no tokamak contributors are installed" when what is actually wrong is
     that they used last week's flag.
     """
-    # `fdp catalog list|show <name>` was a deprecated alias for `fdp device`.
+    # `fdp-cli catalog list|show <name>` was a deprecated alias for `fdp-cli device`.
     # The name now belongs to the store's published catalog, so the old form
     # is refused rather than reinterpreted: a user typing it wants tokamaks.
     legacy = getattr(args, "legacy", None)
     if legacy in ("list", "show"):
-        print("`fdp catalog {0}` was the deprecated alias for `fdp device {0}`,"
-              " and `fdp catalog` now shows the store's published catalog.\n"
-              "Use `fdp device {0}` instead.".format(legacy), file=sys.stderr)
+        print("`fdp-cli catalog {0}` was the deprecated alias for `fdp-cli device {0}`,"
+              " and `fdp-cli catalog` now shows the store's published catalog.\n"
+              "Use `fdp-cli device {0}` instead.".format(legacy), file=sys.stderr)
         sys.exit(2)
 
     # `--snapshot` now names a saved snapshot FILE (B7b), not a catalog.
@@ -177,7 +177,7 @@ def refuse_renamed_spellings(args) -> None:
               "Replay it in the script instead:\n"
               "    from toksearch import Pipeline\n"
               "    pipe = Pipeline.from_snapshot({!r})\n"
-              "`fdp run --catalog <stamp>` pins a published catalog for a "
+              "`fdp-cli run --catalog <stamp>` pins a published catalog for a "
               "whole command.".format(str(value)), file=sys.stderr)
         sys.exit(2)
 
@@ -207,7 +207,7 @@ def do_catalog_cmd(args) -> None:
         print("no versioned store configured for this device")
         return
 
-    # Listed through the origin the way `fdp ls` does, rather than through
+    # Listed through the origin the way `fdp-cli ls` does, rather than through
     # ptdata: the resolver answers "which is newest", not "which exist".
     path = catalog_mod.catalog_path(root)
     fs = FdpFileSystem(_resolve_origin_server(args.device))
@@ -340,9 +340,9 @@ def do_snapshot(args) -> None:
 
 
 def _device_for_ls(path: str, device_name: str | None):
-    """Resolve the device whose origin server should serve `fdp ls`.
+    """Resolve the device whose origin server should serve `fdp-cli ls`.
 
-    `fdp ls` normally takes a path relative to the origin, so the capability
+    `fdp-cli ls` normally takes a path relative to the origin, so the capability
     rule ("which devices even have an origin server?") does the real work. A
     full pelican:// URL that matches exactly one device's pelican_root is
     honored first as a convenience -- but only when that device also
@@ -414,7 +414,7 @@ def do_device(args) -> None:
             print("Cleared the default device.")
             return
         if args.name is None:
-            print("Error: `fdp device use` needs a device name "
+            print("Error: `fdp-cli device use` needs a device name "
                   "(or --clear).", file=sys.stderr)
             sys.exit(1)
         if args.name not in catalog:
@@ -568,7 +568,7 @@ def build_parser() -> argparse.ArgumentParser:
                             help="Run a command with FDP env applied")
     # Must precede the REMAINDER positional: argparse's interaction between
     # REMAINDER and a preceding optional is version-sensitive, and this order
-    # is what lets `fdp run -D d3d echo hi` bind -D to run (not the child).
+    # is what lets `fdp-cli run -D d3d echo hi` bind -D to run (not the child).
     _add_device_arg(p_run)
     _add_catalog_arg(p_run)
     p_run.add_argument("command_args", nargs=argparse.REMAINDER,
@@ -586,7 +586,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_device_arg(p_cat)
     p_cat.add_argument("--list", action="store_true",
                        help="List available catalogs, newest first.")
-    # The retired `fdp catalog list|show` alias for `fdp device`. Positional
+    # The retired `fdp-cli catalog list|show` alias for `fdp-cli device`. Positional
     # rather than silently ignored: a user typing the old form must be told,
     # not shown something else entirely.
     p_cat.add_argument("legacy", nargs="?", default=None,
@@ -776,13 +776,25 @@ def main(argv=None) -> None:
             else:
                 print("Warning: continuing without a bearer token. Data "
                       "access will not work in this session; run "
-                      f"`fdp login` to fix it. ({exc})", file=sys.stderr)
+                      f"`fdp-cli login` to fix it. ({exc})", file=sys.stderr)
 
     try:
         args.func(args)
     except (ValueError, KeyError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
+
+
+def main_deprecated(argv=None) -> None:
+    """The `fdp` console script: `fdp-cli` under its pre-0.15.0 name.
+
+    graphviz owns bin/fdp, so 0.16.0 drops this name. Until then it warns on
+    stderr and runs the CLI unchanged, so `eval $(fdp env)` still works.
+    """
+    print("fdp: the `fdp` command is deprecated and will be removed in fdp "
+          "0.16.0; use `fdp-cli` (same arguments) or `python -m fdp`.",
+          file=sys.stderr)
+    main(argv)
 
 
 if __name__ == "__main__":

@@ -33,14 +33,14 @@ from .config import read_default_device
 
 # Per-invocation remedy first. The persistent remedies are labeled because
 # they are global: an explicit selection narrows active_handles() to one
-# device, so setting a default to unstick `fdp ls` would silently stop
-# `fdp env`/`fdp run` from composing every installed device. See spec D7.
+# device, so setting a default to unstick `fdp-cli ls` would silently stop
+# `fdp-cli env`/`fdp-cli run` from composing every installed device. See spec D7.
 _CHOOSE_HINT = (
-    "Choose one for this command with `fdp --device <name> ...`.\n"
+    "Choose one for this command with `fdp-cli --device <name> ...`.\n"
     "To make a device permanent for ALL commands (this also stops "
-    "`fdp env`/`fdp run` from combining every installed device):\n"
+    "`fdp-cli env`/`fdp-cli run` from combining every installed device):\n"
     "  export FDP_DEFAULT_DEVICE=<name>\n"
-    "  fdp device use <name>   # records it in ~/.fdp/config.toml"
+    "  fdp-cli device use <name>   # records it in ~/.fdp/config.toml"
 )
 
 _NO_DEVICES = (
@@ -54,7 +54,7 @@ class NoDevicesError(ValueError):
 
     A ValueError subclass so existing `except ValueError` handlers keep
     working; a distinct type so callers that can reasonably continue
-    without a device -- `fdp chat`/`fdp query` -- can tell this apart
+    without a device -- `fdp-cli chat`/`fdp-cli query` -- can tell this apart
     from a mistyped --device or a genuine env conflict.
     """
 
