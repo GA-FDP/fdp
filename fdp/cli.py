@@ -113,12 +113,11 @@ def _reexec_with_composed_env(args) -> None:
     """Restart once, with the composed environment already in place.
 
     Some subcommands read the versioned store **in this process**. That
-    cannot work when the environment is composed in Python: libXrdCl and
-    libfdpio read XRD_PLUGINCONFDIR and BEARER_TOKEN in their static
-    initialisers, which have already run by the time `setup_environment`
-    assigns to `os.environ`. The variables are then present and have no
-    effect -- `fdp catalog` reported "no catalog found" against a perfectly
-    healthy store.
+    cannot be trusted when the environment is composed in Python: C
+    libraries may read their environment once, when they load, which can be
+    before `setup_environment` assigns to `os.environ`. Under XRootD the
+    variables were then present and had no effect -- `fdp catalog` reported
+    "no catalog found" against a perfectly healthy store.
 
     `fdp run` never had the problem: it spawns a child, and a child starts
     with the whole environment. This gives the in-process subcommands the
