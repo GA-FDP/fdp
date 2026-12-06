@@ -362,9 +362,30 @@ class TestWriteLogin(unittest.TestCase):
             self._login({("read", "/fdp-d3d"): _jwt(scope="storage.read:/")})
 
     def test_a_login_that_is_not_a_github_name_is_refused(self):
-        with self.assertRaisesRegex(auth.AuthError, "sub"):
-            self._login({("read", "/fdp-d3d"):
-                         _jwt(sub="../alice", scope="storage.read:/")})
+        for sub in ("../alice", "alice\n"):
+            with self.subTest(sub=sub), \
+                 self.assertRaisesRegex(auth.AuthError, "sub"):
+                self._login({("read", "/fdp-d3d"):
+                             _jwt(sub=sub, scope="storage.read:/")})
+
+    def test_a_partial_login_leaves_no_earlier_write_token(self):
+        self.cache.mkdir(parents=True, exist_ok=True)
+        stale = _jwt(sub="bob", scope="storage.create:/users/bob")
+        (self.cache / "d3d.write-users.token").write_text(stale)
+        with self.assertRaises(auth.WriteAccessDenied):
+            self._login({
+                ("read", "/fdp-d3d"): READ,
+                ("write", "/cmf/store/.fdp-login"): W_STORE,
+                ("write", "/users/alice/.fdp-login"): _NOT_GRANTED,
+            })
+        self.assertEqual((self.cache / "d3d.write-store.token").read_text(),
+                         W_STORE)
+        self.assertFalse((self.cache / "d3d.write-users.token").exists())
+
+    def test_not_granted_on_a_read_request_is_a_plain_auth_error(self):
+        with self.assertRaises(auth.AuthError) as cm:
+            self._login({("read", "/fdp-d3d"): _NOT_GRANTED})
+        self.assertNotIsInstance(cm.exception, auth.WriteAccessDenied)
 
     def test_fresh_drops_the_login_once_before_the_read_request(self):
         _, calls = self._login({
@@ -443,6 +464,19 @@ class TestGetWriteToken(unittest.TestCase):
     def test_expired_cache_is_ignored(self):
         self._put("store", _jwt(scope="storage.create:/cmf/store", exp=int(time.time()) - 10))
         self.assertIsNone(auth.get_write_token(_store_handle(), "/cmf/store/x"))
+
+    def test_cache_inside_the_refresh_margin_is_ignored(self):
+        self._put("store", _jwt(scope="storage.create:/cmf/store", exp=int(time.time()) + 60))
+        self.assertIsNone(auth.get_write_token(_store_handle(), "/cmf/store/x"))
+
+    def test_dot_segments_and_relative_paths_are_not_covered(self):
+        self._put("store", W_STORE)
+        self._put("users", _jwt(sub="alice", scope="storage.create:/users/bob"))
+        h = _store_handle()
+        for path in ("/cmf/store/../../users/bob", "/cmf/store/./x",
+                     "cmf/store/x"):
+            with self.subTest(path=path):
+                self.assertIsNone(auth.get_write_token(h, path))
 
     def test_never_returns_a_read_token(self):
         os.environ["BEARER_TOKEN"] = READ

@@ -107,7 +107,7 @@ def _cache_path(handle) -> Path:
 _WRITE_AREAS = ("store", "users")
 
 #: GitHub logins: what the issuer's /users/$USER template substitutes.
-_LOGIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
+_LOGIN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")  # use fullmatch
 
 #: FDP_WRITE_TOKEN overrides the write caches, as BEARER_TOKEN does reads.
 WRITE_TOKEN_ENV = "FDP_WRITE_TOKEN"
@@ -188,7 +188,7 @@ class CachedToken:
     device: str
     scope: str
     exp: "int | None"
-    scopes: tuple = ()
+    scopes: "tuple[str, ...]" = ()
 
 
 def _token_from_json(text: str) -> "str | None":
@@ -475,7 +475,7 @@ def _pelican_get_token(pelican_root: str, *, write: bool = False,
             f"{_client_prefix(pelican_root)}; registering again.\n")
         _drop_client_registration(pelican, pelican_root)
         result = _run_pelican(cmd)
-    if result.returncode != 0 and _NOT_GRANTED in result.output:
+    if write and result.returncode != 0 and _NOT_GRANTED in result.output:
         raise WriteAccessDenied(f"the issuer granted no token for {url}")
     if result.returncode != 0:
         raise AuthError(
@@ -532,9 +532,16 @@ def login(handle, *, write: bool = False,
 def _login_write(handle, store, pelican_root: str,
                  read_token: str) -> CachedToken:
     login_name = _claims(read_token).get("sub")
-    if not isinstance(login_name, str) or not _LOGIN_RE.match(login_name):
+    if not isinstance(login_name, str) or not _LOGIN_RE.fullmatch(login_name):
         raise AuthError("the read token carries no usable login (its 'sub' "
                         "claim), so your /users area cannot be named")
+    # A failed or partial --write must not leave a token from an earlier
+    # login behind (for example another user's /users area).
+    for area in _WRITE_AREAS:
+        try:
+            _write_cache_path(handle, area).unlink()
+        except FileNotFoundError:
+            pass
     targets = {"store": store.store_path,
                "users": f"{store.users_path}/{login_name}"}
     scopes, exps = [], []
@@ -562,7 +569,10 @@ def _login_write(handle, store, pelican_root: str,
 def get_write_token(handle, path: str, explicit=None) -> "str | None":
     """A create token whose scope covers namespace `path`, or None. Never
     interactive, and never a read token: BEARER_TOKEN and ~/.fdp/token
-    are not consulted."""
+    are not consulted. A relative path, or one with a '.' or '..'
+    segment, is covered by no token."""
+    if not path.startswith("/") or set(path.split("/")) & {"..", "."}:
+        return None
     if explicit:
         return explicit
     env_tok = os.environ.get(WRITE_TOKEN_ENV)
