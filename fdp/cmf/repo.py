@@ -57,6 +57,15 @@ def tracked_dirty(repo) -> "list[str]":
                     paths.update(v for v in (item.get("old"), item.get("new")) if v)
                 else:
                     paths.add(item)
+    for _, p, orig in _porcelain(repo):
+        for q in (p, orig):
+            if q and _is_tracking_file(q):
+                paths.add(q)
+    return sorted(paths)
+
+
+def _porcelain(repo):
+    """(XY, path, original path or None) per `git status --porcelain -z` entry."""
     fields = run(["git", "status", "--porcelain", "-z"], repo).stdout.split("\0")
     i = 0
     while i < len(fields):
@@ -64,14 +73,18 @@ def tracked_dirty(repo) -> "list[str]":
         i += 1
         if len(entry) < 4:
             continue
-        p = entry[3:]
+        orig = None
         if "R" in entry[:2] or "C" in entry[:2]:
-            if i < len(fields) and _is_tracking_file(fields[i]):
-                paths.add(fields[i])
+            orig = fields[i] if i < len(fields) else None
             i += 1
-        if _is_tracking_file(p):
-            paths.add(p)
-    return sorted(paths)
+        yield entry[:2], entry[3:], orig
+
+
+def edited_code(repo) -> "list[str]":
+    """Edited tracked files and untracked files, bar the .dvc/dvc.lock
+    bookkeeping (tracked_dirty's business): what a share leaves out. DVC
+    outputs are git-ignored, so they appear only if not yet `dvc add`ed."""
+    return sorted({p for _, p, _ in _porcelain(repo) if not _is_tracking_file(p)})
 
 
 def config_get(repo, key) -> "str | None":

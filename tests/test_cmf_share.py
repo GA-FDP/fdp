@@ -59,6 +59,23 @@ class TestShare(unittest.TestCase):
             self._share()
         self.assertEqual(self._share(allow_dirty=True)["status"], "ok")
 
+    def test_warns_about_edited_code_and_untracked_files(self):
+        (self.r / "analysis.py").write_text("print(1)\n")
+        sh(["git", "add", "analysis.py"], self.r)
+        sh(["git", "commit", "-q", "-m", "code"], self.r)
+        (self.r / "analysis.py").write_text("print(2)\n")
+        (self.r / "scratch.txt").write_text("s\n")
+        self.assertEqual(self._share()["status"], "ok")
+        warning = [m for m in self.out if m.startswith("Warning")]
+        self.assertEqual(len(warning), 1)
+        self.assertIn("analysis.py", warning[0])
+        self.assertIn("scratch.txt", warning[0])
+        self.assertNotIn("a.txt", warning[0])
+
+    def test_no_warning_for_a_clean_repo(self):
+        self._share()
+        self.assertEqual([m for m in self.out if m.startswith("Warning")], [])
+
     def test_no_wait_then_rerun_polls_the_same_request(self):
         self.origin.result_after = 1
         self.assertIsNone(self._share(wait=False))

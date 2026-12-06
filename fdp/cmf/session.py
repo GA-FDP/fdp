@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 
 from .. import auth
-from ..devices import resolve_for_capability
+from ..devices import candidate_devices, resolve_for_capability
 from . import CmfError
 
 _JWT = re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
@@ -86,6 +86,11 @@ def open_session(device=None) -> Session:
     handle = resolve_for_capability("bearer", device)
     loc = auth.cmf_store(handle)
     if loc is None:
-        raise CmfError(f"{handle.schema.name} has no CMF store")
+        msg = f"{handle.schema.name} has no CMF store"
+        have = [h.schema.name for h in candidate_devices("bearer")
+                if auth.cmf_store(h) is not None]
+        if have:
+            msg += "; devices with one: " + ", ".join(have)
+        raise CmfError(msg)
     return Session(handle.schema.name, loc.write_url, loc.store_path,
                    loc.users_path, AuthTokens(handle))

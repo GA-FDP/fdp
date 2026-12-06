@@ -15,7 +15,8 @@ import yaml
 from . import CmfError
 from .http import put_file, request
 from .objects import head_objects
-from .repo import config_get, config_set, config_unset, head, run, tracked_dirty
+from .repo import (config_get, config_set, config_unset, edited_code, head, run,
+                   tracked_dirty)
 from .upload import upload
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")   # request.yaml `workflow`
@@ -188,6 +189,10 @@ def share(session, repo, name=None, paths=(), *, wait=True, allow_dirty=False,
         if dirty:
             raise CmfError("uncommitted tracked data: " + ", ".join(dirty)
                            + "; commit it, or pass --allow-dirty")
+    left_out = edited_code(repo)
+    if left_out:
+        say("Warning: a share is the committed state; these uncommitted files "
+            "are not in it: " + ", ".join(left_out))
     login = session.login()
     read_token = session.read_token()
     rid = config_get(repo, pending_key(name, commit))

@@ -81,8 +81,20 @@ class TestAuthTokens(unittest.TestCase):
 class TestOpenSession(unittest.TestCase):
     def test_device_without_store(self):
         handle = SimpleNamespace(schema=SimpleNamespace(name="mast", locators=[]))
+        with_store = SimpleNamespace(schema=SimpleNamespace(
+            name="d3d", locators=[SimpleNamespace(kind="cmf_store")]))
         with mock.patch.object(S, "resolve_for_capability", return_value=handle):
-            with self.assertRaisesRegex(CmfError, "mast has no CMF store"):
+            with mock.patch.object(S, "candidate_devices",
+                                   return_value=[with_store, handle]):
+                with self.assertRaisesRegex(
+                        CmfError, "mast has no CMF store; devices with one: d3d$"):
+                    S.open_session("mast")
+
+    def test_no_device_has_a_store(self):
+        handle = SimpleNamespace(schema=SimpleNamespace(name="mast", locators=[]))
+        with mock.patch.object(S, "resolve_for_capability", return_value=handle), \
+             mock.patch.object(S, "candidate_devices", return_value=[handle]):
+            with self.assertRaisesRegex(CmfError, "mast has no CMF store$"):
                 S.open_session("mast")
 
 
