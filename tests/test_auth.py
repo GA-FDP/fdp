@@ -191,17 +191,6 @@ class TestLoginLogout(unittest.TestCase):
         self.assertEqual(cache.read_text(), token)
         self.assertEqual(oct(cache.stat().st_mode & 0o777), "0o600")
 
-    def test_login_write_scope_passes_write_arg(self):
-        token = _make_jwt(3600)
-        fake = auth._PtyResult(returncode=0, output=token)
-        with mock.patch.object(auth.shutil, "which", return_value="/bin/pelican"), \
-             mock.patch.object(auth, "_run_in_pty", return_value=fake) as run:
-            auth.login(_bearer_handle(), write=True)
-        argv = run.call_args[0][0]
-        self.assertIn("write", argv)
-        self.assertNotIn("read", argv)
-        self.assertEqual(argv[4], "write")
-
     def test_login_missing_pelican_raises_autherror(self):
         with mock.patch.object(auth.shutil, "which", return_value=None):
             with self.assertRaises(auth.AuthError):
@@ -243,6 +232,255 @@ _UNKNOWN_CLIENT = (
     "oauth2: cannot fetch token: 401 Unauthorized\r\n"
     'Response: {"error":"invalid_client","error_description":"Unknown client"}'
     "\r\n")
+
+
+def _jwt(**claims):
+    """An unsigned JWT with these claims; exp defaults to an hour from now."""
+    claims.setdefault("exp", int(time.time()) + 3600)
+    header = base64.urlsafe_b64encode(b'{"alg":"none"}').rstrip(b"=").decode()
+    payload = base64.urlsafe_b64encode(
+        json.dumps(claims).encode()).rstrip(b"=").decode()
+    return f"{header}.{payload}.sig"
+
+
+STORE_URL = "https://origin.example:8443/fdp-d3d"
+
+
+def _store_handle(name="d3d", pelican_root="pelican://test/fdp-d3d"):
+    """A bearer device that also declares a cmf_store locator."""
+    bearer = SimpleNamespace(kind="mds_tree", auth=SimpleNamespace(
+        kind="bearer_token", env="BEARER_TOKEN"))
+    store = SimpleNamespace(kind="cmf_store", auth=None, write_url=STORE_URL,
+                            store_path="/cmf/store", users_path="/users")
+    schema = SimpleNamespace(name=name, pelican_root=pelican_root,
+                             locators=[bearer, store])
+    return SimpleNamespace(schema=schema)
+
+
+READ = _jwt(sub="alice", scope="wlcg offline_access storage.read:/")
+W_STORE = _jwt(sub="alice", scope="storage.create:/cmf/store")
+W_USERS = _jwt(sub="alice", scope="storage.create:/users/alice")
+
+
+def _fake_pelican(by_scope_and_path):
+    """A _run_in_pty stand-in: answers `token get <scope> <url>` from a
+    {(scope, url-suffix): token-or-_PtyResult} table, in call order."""
+    calls = []
+
+    def run(argv):
+        calls.append(argv)
+        if argv[2:4] == ["prefix", "delete"]:
+            return auth._PtyResult(returncode=0, output="")
+        scope, url = argv[4], argv[5]
+        for (s, suffix), answer in by_scope_and_path.items():
+            if s == scope and url.endswith(suffix):
+                if isinstance(answer, auth._PtyResult):
+                    return answer
+                return auth._PtyResult(returncode=0,
+                                       output=json.dumps({"access_token": answer}))
+        raise AssertionError(f"unexpected pelican call {argv}")
+    return run, calls
+
+
+_NOT_GRANTED = auth._PtyResult(returncode=1, output=(
+    "ERROR acquired token not valid for /fdp-d3d/cmf/store/.fdp-login "
+    "(missing scope or namespace/base-path mismatch)"))
+
+
+class TestWriteLogin(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.home = Path(self._td.name)
+        (self.home / ".fdp").mkdir()
+        p = mock.patch.object(Path, "home", return_value=self.home)
+        p.start()
+        self.addCleanup(p.stop)
+        w = mock.patch.object(auth.shutil, "which", return_value="/bin/pelican")
+        w.start()
+        self.addCleanup(w.stop)
+        self.cache = self.home / ".fdp" / "cache"
+
+    def _login(self, table, **kw):
+        run, calls = _fake_pelican(table)
+        with mock.patch.object(auth, "_run_in_pty", side_effect=run):
+            return auth.login(_store_handle(), write=True, **kw), calls
+
+    def test_gets_read_then_one_token_per_prefix(self):
+        result, calls = self._login({
+            ("read", "/fdp-d3d"): READ,
+            ("write", "/fdp-d3d/cmf/store/.fdp-login"): W_STORE,
+            ("write", "/fdp-d3d/users/alice/.fdp-login"): W_USERS,
+        })
+        self.assertEqual([c[4:6] for c in calls], [
+            ["read", "pelican://test/fdp-d3d"],
+            ["write", "pelican://test/fdp-d3d/cmf/store/.fdp-login"],
+            ["write", "pelican://test/fdp-d3d/users/alice/.fdp-login"],
+        ])
+        self.assertEqual(result.scope, "write")
+        self.assertEqual(result.scopes, ("storage.create:/cmf/store",
+                                         "storage.create:/users/alice"))
+
+    def test_caches_each_token_apart_0600(self):
+        self._login({
+            ("read", "/fdp-d3d"): READ,
+            ("write", "/cmf/store/.fdp-login"): W_STORE,
+            ("write", "/users/alice/.fdp-login"): W_USERS,
+        })
+        for name, tok in (("d3d.token", READ), ("d3d.write-store.token", W_STORE),
+                          ("d3d.write-users.token", W_USERS)):
+            path = self.cache / name
+            self.assertEqual(path.read_text(), tok)
+            self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
+
+    def test_device_without_a_store_refuses_before_asking(self):
+        run, calls = _fake_pelican({})
+        with mock.patch.object(auth, "_run_in_pty", side_effect=run):
+            with self.assertRaisesRegex(auth.AuthError, "no CMF store"):
+                auth.login(_bearer_handle(), write=True)
+        self.assertEqual(calls, [])
+
+    def test_outside_diii_d_is_told_at_login(self):
+        with self.assertRaisesRegex(auth.WriteAccessDenied,
+                                    "no write access to /cmf/store"):
+            self._login({
+                ("read", "/fdp-d3d"): READ,
+                ("write", "/cmf/store/.fdp-login"): _NOT_GRANTED,
+            })
+        self.assertFalse((self.cache / "d3d.write-store.token").exists())
+
+    def test_a_token_for_the_wrong_prefix_is_refused(self):
+        with self.assertRaisesRegex(auth.WriteAccessDenied, "/users/alice"):
+            self._login({
+                ("read", "/fdp-d3d"): READ,
+                ("write", "/cmf/store/.fdp-login"): W_STORE,
+                ("write", "/users/alice/.fdp-login"): W_STORE,
+            })
+
+    def test_read_token_without_a_login_is_an_error(self):
+        with self.assertRaisesRegex(auth.AuthError, "sub"):
+            self._login({("read", "/fdp-d3d"): _jwt(scope="storage.read:/")})
+
+    def test_a_login_that_is_not_a_github_name_is_refused(self):
+        with self.assertRaisesRegex(auth.AuthError, "sub"):
+            self._login({("read", "/fdp-d3d"):
+                         _jwt(sub="../alice", scope="storage.read:/")})
+
+    def test_fresh_drops_the_login_once_before_the_read_request(self):
+        _, calls = self._login({
+            ("read", "/fdp-d3d"): READ,
+            ("write", "/cmf/store/.fdp-login"): W_STORE,
+            ("write", "/users/alice/.fdp-login"): W_USERS,
+        }, fresh=True)
+        deletes = [c for c in calls if c[2:4] == ["prefix", "delete"]]
+        self.assertEqual(len(deletes), 1)
+        self.assertEqual(deletes[0][4], "/fdp-d3d")
+        self.assertEqual(calls[0][2:4], ["prefix", "delete"])
+
+    def test_unknown_client_on_a_write_request_drops_the_namespace_not_the_path(self):
+        unknown = auth._PtyResult(returncode=1, output=_UNKNOWN_CLIENT)
+        answers = iter([unknown, json.dumps({"access_token": W_STORE})])
+        calls = []
+
+        def run(argv):
+            calls.append(argv)
+            if argv[2:4] == ["prefix", "delete"]:
+                return auth._PtyResult(returncode=0, output="")
+            if argv[4] == "read":
+                return auth._PtyResult(returncode=0,
+                                       output=json.dumps({"access_token": READ}))
+            if argv[5].endswith("/users/alice/.fdp-login"):
+                return auth._PtyResult(returncode=0,
+                                       output=json.dumps({"access_token": W_USERS}))
+            a = next(answers)
+            return a if isinstance(a, auth._PtyResult) else \
+                auth._PtyResult(returncode=0, output=a)
+        with mock.patch.object(auth, "_run_in_pty", side_effect=run):
+            auth.login(_store_handle(), write=True)
+        deletes = [c for c in calls if c[2:4] == ["prefix", "delete"]]
+        self.assertEqual([d[4] for d in deletes], ["/fdp-d3d"])
+
+    def test_plain_login_is_unchanged(self):
+        run, calls = _fake_pelican({("read", "/fdp-d3d"): READ})
+        with mock.patch.object(auth, "_run_in_pty", side_effect=run):
+            result = auth.login(_store_handle())
+        self.assertEqual(result.scope, "read")
+        self.assertEqual(result.scopes, ())
+        self.assertEqual(len(calls), 1)
+
+
+class TestGetWriteToken(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.home = Path(self._td.name)
+        self.cache = self.home / ".fdp" / "cache"
+        self.cache.mkdir(parents=True)
+        p = mock.patch.object(Path, "home", return_value=self.home)
+        p.start()
+        self.addCleanup(p.stop)
+        e = mock.patch.dict(os.environ)
+        e.start()
+        self.addCleanup(e.stop)
+        for var in ("FDP_WRITE_TOKEN", "BEARER_TOKEN"):
+            os.environ.pop(var, None)
+
+    def _put(self, area, tok):
+        (self.cache / f"d3d.write-{area}.token").write_text(tok)
+
+    def test_picks_the_token_whose_scope_covers_the_path(self):
+        self._put("store", W_STORE)
+        self._put("users", W_USERS)
+        h = _store_handle()
+        self.assertEqual(auth.get_write_token(h, "/cmf/store/files/md5/ab/cd"), W_STORE)
+        self.assertEqual(auth.get_write_token(h, "/users/alice/.requests/x/y"), W_USERS)
+
+    def test_a_sibling_prefix_is_not_covered(self):
+        self._put("store", W_STORE)
+        self.assertIsNone(auth.get_write_token(_store_handle(), "/cmf/storefront/x"))
+        self.assertIsNone(auth.get_write_token(_store_handle(), "/cmf/x"))
+
+    def test_expired_cache_is_ignored(self):
+        self._put("store", _jwt(scope="storage.create:/cmf/store", exp=int(time.time()) - 10))
+        self.assertIsNone(auth.get_write_token(_store_handle(), "/cmf/store/x"))
+
+    def test_never_returns_a_read_token(self):
+        os.environ["BEARER_TOKEN"] = READ
+        (self.cache / "d3d.token").write_text(READ)
+        (self.home / ".fdp" / "token").write_text(READ)
+        self.assertIsNone(auth.get_write_token(_store_handle(), "/cmf/store/x"))
+
+    def test_explicit_then_env_win(self):
+        self._put("store", W_STORE)
+        os.environ["FDP_WRITE_TOKEN"] = "envtok"
+        h = _store_handle()
+        self.assertEqual(auth.get_write_token(h, "/cmf/store/x", explicit="x"), "x")
+        self.assertEqual(auth.get_write_token(h, "/cmf/store/x"), "envtok")
+
+    def test_expired_env_token_falls_through_to_the_cache(self):
+        self._put("store", W_STORE)
+        os.environ["FDP_WRITE_TOKEN"] = _jwt(exp=int(time.time()) - 10)
+        self.assertEqual(auth.get_write_token(_store_handle(), "/cmf/store/x"), W_STORE)
+
+
+class TestLogoutRemovesWriteTokens(unittest.TestCase):
+    def test_all_three_files_go(self):
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(Path, "home", return_value=Path(td)):
+            cache = Path(td) / ".fdp" / "cache"
+            cache.mkdir(parents=True)
+            for n in ("d3d.token", "d3d.write-store.token", "d3d.write-users.token"):
+                (cache / n).write_text("x")
+            self.assertTrue(auth.logout(_store_handle()))
+            self.assertEqual(list(cache.iterdir()), [])
+
+    def test_write_tokens_alone_count_as_removed(self):
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(Path, "home", return_value=Path(td)):
+            cache = Path(td) / ".fdp" / "cache"
+            cache.mkdir(parents=True)
+            (cache / "d3d.write-users.token").write_text("x")
+            self.assertTrue(auth.logout(_store_handle()))
 
 
 class _FakePelican:
