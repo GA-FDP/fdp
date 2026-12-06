@@ -181,13 +181,13 @@ def share(session, repo, name=None, paths=(), *, wait=True, allow_dirty=False,
     name = name or default_name(repo)
     if not name or not NAME_RE.fullmatch(name):
         raise CmfError("pass a NAME: lower-case letters, digits, '.', '_', '-'")
+    commit = head(repo)
+    paths = check_paths(name, commit, paths)      # cheap checks before dvc runs
     if not allow_dirty:
         dirty = tracked_dirty(repo)
         if dirty:
             raise CmfError("uncommitted tracked data: " + ", ".join(dirty)
                            + "; commit it, or pass --allow-dirty")
-    commit = head(repo)
-    paths = check_paths(name, commit, paths)
     login = session.login()
     read_token = session.read_token()
     rid = config_get(repo, pending_key(name, commit))

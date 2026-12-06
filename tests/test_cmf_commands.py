@@ -1,4 +1,6 @@
 import io
+import shlex
+import shutil
 import sys
 import tempfile
 import unittest
@@ -17,20 +19,46 @@ from cmf_fake_origin import FakeOrigin
 
 @needs_tools
 class TestCommands(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Build the repo, its git remote and a first push once; every test
+        # starts from a copy of that state (see setUp).
+        cls.base_td = tempfile.TemporaryDirectory()
+        base = Path(cls.base_td.name) / "base"
+        base.mkdir()
+        cls.script = Path(cls.base_td.name) / "tok.py"
+        cls.script.write_text(f"print({READ!r})\n")
+        sh(["git", "init", "-q", "--bare", "-b", "main", str(base / "hub.git")], base)
+        src = make_repo(base / "wf", files={"a.txt": "a\n"},
+                        dirs={"d": {"x": "x\n"}})
+        sh(["git", "remote", "add", "origin", str(base / "hub.git")], src)
+        sh(["git", "push", "-q", "-u", "origin", "main"], src)
+        origin = FakeOrigin(base / "root")
+        try:
+            with mock.patch.object(C, "open_session",
+                                   return_value=fake_session(origin.url)), \
+                 mock.patch.object(C, "token_command",
+                                   return_value=f"{sys.executable} {cls.script}"), \
+                 redirect_stdout(io.StringIO()):
+                C.do_push(SimpleNamespace(device=None), cwd=src)
+        finally:
+            origin.close()
+        cls.base = base
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.base_td.cleanup()
+
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()
         self.t = Path(self.td.name)
-        self.origin = FakeOrigin(self.t / "root")
+        shutil.copytree(self.base, self.t / "w", symlinks=True)
+        self.origin = FakeOrigin(self.t / "w" / "root")
         self.s = fake_session(self.origin.url)
-        self.bare = self.t / "hub.git"
-        sh(["git", "init", "-q", "--bare", "-b", "main", str(self.bare)], self.t)
-        self.src = make_repo(self.t / "wf", files={"a.txt": "a\n"},
-                             dirs={"d": {"x": "x\n"}})
-        sh(["git", "remote", "add", "origin", str(self.bare)], self.src)
-        sh(["git", "push", "-q", "-u", "origin", "main"], self.src)
-        script = self.t / "tok.py"
-        script.write_text(f"print({READ!r})\n")
-        cmd = f"{sys.executable} {script}"
+        self.bare = self.t / "w" / "hub.git"
+        self.src = self.t / "w" / "wf"
+        sh(["git", "remote", "set-url", "origin", str(self.bare)], self.src)
+        cmd = f"{shlex.quote(sys.executable)} {shlex.quote(str(self.script))}"
         for name, value in (("open_session", self.s), ("token_command", cmd)):
             p = mock.patch.object(C, name, return_value=value)
             p.start()
@@ -69,14 +97,12 @@ class TestCommands(unittest.TestCase):
         self.assertEqual(sh(["git", "rev-parse", "main"], self.bare), before)
 
     def test_clone_from_git_url_gets_code_and_data(self):
-        self._run(C.do_push, self.src)
         dst = self.t / "dst"
         self._run(C.do_clone, self.t, source=str(self.bare), dir=str(dst), no_pull=False)
         self.assertEqual((dst / "a.txt").read_text(), "a\n")
         self.assertEqual((dst / "d" / "x").read_text(), "x\n")
 
     def test_pull_after_a_new_commit(self):
-        self._run(C.do_push, self.src)
         dst = self.t / "dst"
         self._run(C.do_clone, self.t, source=str(self.bare), dir=str(dst), no_pull=False)
         (self.src / "a.txt").write_text("a2\n")

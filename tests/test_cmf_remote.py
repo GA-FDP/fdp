@@ -1,5 +1,6 @@
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,22 +17,32 @@ from cmf_fake_origin import FakeOrigin
 
 @needs_tools
 class TestReadRemote(unittest.TestCase):
-    def setUp(self):
-        self.td = tempfile.TemporaryDirectory()
-        t = Path(self.td.name)
-        self.origin = FakeOrigin(t / "root")
-        self.s = fake_session(self.origin.url)
-        self.src = make_repo(t / "src", files={"a.txt": "a\n"},
+    @classmethod
+    def setUpClass(cls):
+        # The origin and its uploaded store are read-only for every test here;
+        # each test gets its own copy of the source repo.
+        cls.td = tempfile.TemporaryDirectory()
+        t = Path(cls.td.name)
+        cls.origin = FakeOrigin(t / "root")
+        cls.s = fake_session(cls.origin.url)
+        cls.base = make_repo(t / "base", files={"a.txt": "a\n"},
                              dirs={"d": {"x": "x\n"}})
-        upload(self.s, head_objects(self.src), read_token=READ,
+        upload(cls.s, head_objects(cls.base), read_token=READ,
                store_token=STORE, say=lambda m: None)
         script = t / "tok.py"
         script.write_text(f"print({READ!r})\n")
-        self.cmd = f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}"
+        cls.cmd = f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}"
 
-    def tearDown(self):
-        self.origin.close()
-        self.td.cleanup()
+    @classmethod
+    def tearDownClass(cls):
+        cls.origin.close()
+        cls.td.cleanup()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.src = Path(self.tmp.name) / "src"
+        shutil.copytree(self.base, self.src, symlinks=True)
 
     def test_dav_url(self):
         self.assertEqual(remote.dav_url(self.s),
@@ -43,7 +54,7 @@ class TestReadRemote(unittest.TestCase):
             f"{shlex.quote(sys.executable)} -m fdp --device d3d cmf token")
 
     def test_token_command_runs_without_the_fdp_cli_script(self):
-        home = Path(self.td.name) / "home"
+        home = Path(self.tmp.name) / "home"
         home.mkdir()
         env = {k: v for k, v in os.environ.items()
                if k not in ("BEARER_TOKEN", "FDP_DEFAULT_DEVICE")}
@@ -69,8 +80,8 @@ class TestReadRemote(unittest.TestCase):
         self.assertEqual(names, ["fdp"])
 
     def test_plain_dvc_pull_in_a_git_clone(self):
-        dst = Path(self.td.name) / "dst"
-        sh(["git", "clone", "-q", str(self.src), str(dst)], self.td.name)
+        dst = Path(self.tmp.name) / "dst"
+        sh(["git", "clone", "-q", str(self.src), str(dst)], self.tmp.name)
         remote.ensure_read_remote(dst, self.s, command=self.cmd)
         sh(["dvc", "pull", "-q", "-r", "fdp"], dst)
         self.assertEqual((dst / "a.txt").read_text(), "a\n")
@@ -78,15 +89,15 @@ class TestReadRemote(unittest.TestCase):
         self.assertEqual(no_token_in_tree(dst), [])
 
     def test_pull_data_streams_filtered_output(self):
-        dst = Path(self.td.name) / "dst"
-        sh(["git", "clone", "-q", str(self.src), str(dst)], self.td.name)
+        dst = Path(self.tmp.name) / "dst"
+        sh(["git", "clone", "-q", str(self.src), str(dst)], self.tmp.name)
         dvcrun.pull_data(dst, self.s, command=self.cmd)
         self.assertEqual((dst / "a.txt").read_text(), "a\n")
 
     def test_pull_failure_says_rerun(self):
-        dst = Path(self.td.name) / "dst"
-        sh(["git", "clone", "-q", str(self.src), str(dst)], self.td.name)
-        bad = Path(self.td.name) / "bad.py"
+        dst = Path(self.tmp.name) / "dst"
+        sh(["git", "clone", "-q", str(self.src), str(dst)], self.tmp.name)
+        bad = Path(self.tmp.name) / "bad.py"
         bad.write_text("import sys; sys.exit('no valid FDP read token')\n")
         with self.assertRaisesRegex(CmfError, "again"):
             dvcrun.pull_data(dst, self.s, command=f"{shlex.quote(sys.executable)} {shlex.quote(str(bad))}")
