@@ -47,6 +47,16 @@ class TestRepo(unittest.TestCase):
         (self.r / "notes.md").write_text("scratch\n")
         self.assertEqual(R.tracked_dirty(self.r), [])
 
+    def test_renamed_tracking_file_is_dirty(self):
+        (self.r / "sub").mkdir()
+        sh(["git", "mv", "a.txt.dvc", "sub/a.txt.dvc"], self.r)
+        self.assertTrue(R.tracked_dirty(self.r))
+
+    def test_quoted_path_is_dirty(self):
+        r = make_repo(Path(self.td.name) / "q", files={"my file.txt": "x\n"})
+        sh(["git", "rm", "-q", "--cached", "my file.txt.dvc"], r)
+        self.assertIn("my file.txt.dvc", R.tracked_dirty(r))
+
     def test_upstream_none_then_set(self):
         self.assertIsNone(R.upstream(self.r))
         bare = Path(self.td.name) / "bare.git"

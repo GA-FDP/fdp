@@ -52,11 +52,23 @@ def tracked_dirty(repo) -> "list[str]":
     for key in ("committed", "uncommitted"):
         val = data.get(key) or {}
         for items in (val.values() if isinstance(val, dict) else [val]):
-            paths.update(items)
-    for line in run(["git", "status", "--porcelain"], repo).stdout.splitlines():
-        p = line[3:].strip()
-        if " -> " in p:
-            p = p.split(" -> ", 1)[1]
+            for item in items:
+                if isinstance(item, dict):
+                    paths.update(v for v in (item.get("old"), item.get("new")) if v)
+                else:
+                    paths.add(item)
+    fields = run(["git", "status", "--porcelain", "-z"], repo).stdout.split("\0")
+    i = 0
+    while i < len(fields):
+        entry = fields[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        p = entry[3:]
+        if "R" in entry[:2] or "C" in entry[:2]:
+            if i < len(fields) and _is_tracking_file(fields[i]):
+                paths.add(fields[i])
+            i += 1
         if _is_tracking_file(p):
             paths.add(p)
     return sorted(paths)
