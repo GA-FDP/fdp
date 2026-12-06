@@ -34,7 +34,7 @@ requirements:
     # snapshot through toksearch.sql.snapshot (resolve, verify_files),
     # and an older toksearch refuses the fdp-snapshot/2 files this writes.
     - toksearch >=2.19.0
-    # `fdp-cli cmf` reads the CMF store through DVC's WebDAV remote
+    # `fdp cmf` reads the CMF store through DVC's WebDAV remote
     # (bearer_token_command: no token in repo config). Pulls in dvc 3.x.
     - dvc-webdav >=3.0.1
     - pyyaml
