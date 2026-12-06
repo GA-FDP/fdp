@@ -16,9 +16,9 @@ class TestIndex(unittest.TestCase):
         self.td = tempfile.TemporaryDirectory()
         self.origin = FakeOrigin(Path(self.td.name) / "root")
         self.s = fake_session(self.origin.url)
-        for login, name, version in (("alice", "wf", "20261201T000000Z-1"),
-                                     ("alice", "wf", "20261202T000000Z-2"),
-                                     ("bob", "other", "20261203T000000Z-3")):
+        for login, name, version in (("alice", "wf", "20261201T000000Z-abc1234"),
+                                     ("alice", "wf", "20261202T000000Z-def5678"),
+                                     ("bob", "other", "20261203T000000Z-0123abc")):
             d = self.origin.path(f"/users/{login}/{name}/{version}")
             d.mkdir(parents=True)
             (d / "SHARE.yaml").write_text(yaml.safe_dump(
@@ -39,24 +39,29 @@ class TestIndex(unittest.TestCase):
     def test_versions_filter_by_pattern(self):
         self.assertEqual(I.versions(self.s, READ, "alice", "scratch"), [])
         self.assertEqual(I.versions(self.s, READ, "alice", "wf"),
-                         ["20261201T000000Z-1", "20261202T000000Z-2"])
+                         ["20261201T000000Z-abc1234", "20261202T000000Z-def5678"])
 
     def test_resolve_latest_and_pinned(self):
         self.assertEqual(I.resolve(self.s, READ, "alice/wf"),
-                         ("alice", "wf", "20261202T000000Z-2"))
-        self.assertEqual(I.resolve(self.s, READ, "alice/wf/20261201T000000Z-1")[2],
-                         "20261201T000000Z-1")
+                         ("alice", "wf", "20261202T000000Z-def5678"))
+        self.assertEqual(I.resolve(self.s, READ, "alice/wf/20261201T000000Z-abc1234")[2],
+                         "20261201T000000Z-abc1234")
 
     def test_resolve_errors(self):
         with self.assertRaisesRegex(CmfError, "no share alice/nope"):
             I.resolve(self.s, READ, "alice/nope")
         with self.assertRaisesRegex(CmfError, "no version"):
-            I.resolve(self.s, READ, "alice/wf/20991231T000000Z-9")
+            I.resolve(self.s, READ, "alice/wf/20991231T000000Z-9999999")
         with self.assertRaisesRegex(CmfError, "<login>/<name>"):
             I.resolve(self.s, READ, "justone")
 
+    def test_version_names_match_cmfshare(self):
+        self.assertTrue(I.VERSION_RE.match("20261206T110000Z-abc1234"))
+        for bad in ("20261206T110000Z-1", "20261206T110000Z", "20261206T110000Z-ABC1234"):
+            self.assertFalse(I.VERSION_RE.match(bad), bad)
+
     def test_share_yaml(self):
-        meta = I.share_yaml(self.s, READ, "bob", "other", "20261203T000000Z-3")
+        meta = I.share_yaml(self.s, READ, "bob", "other", "20261203T000000Z-0123abc")
         self.assertEqual(meta["commit"], "c" * 40)
 
     def test_listing_needs_the_read_token(self):
@@ -83,11 +88,11 @@ class TestIndex(unittest.TestCase):
                 I.children(self.s.users_url, READ)
 
     def test_share_yaml_non_mapping_is_cmferror(self):
-        d = self.origin.path("/users/bob/bad/20261204T000000Z-4")
+        d = self.origin.path("/users/bob/bad/20261204T000000Z-4444444")
         d.mkdir(parents=True)
         (d / "SHARE.yaml").write_text("- a\n- b\n")
         with self.assertRaisesRegex(CmfError, "not a mapping"):
-            I.share_yaml(self.s, READ, "bob", "bad", "20261204T000000Z-4")
+            I.share_yaml(self.s, READ, "bob", "bad", "20261204T000000Z-4444444")
 
 
 if __name__ == "__main__":

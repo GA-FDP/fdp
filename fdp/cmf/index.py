@@ -10,7 +10,7 @@ import yaml
 from . import CmfError
 from .http import request
 
-VERSION_RE = re.compile(r"^\d{8}T\d{6}Z(-\d+)?$")   # cmfshare's version names
+VERSION_RE = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{7}$")   # cmfshare: <stamp>-<commit[:7]>
 
 
 def children(url, token) -> "list[str]":

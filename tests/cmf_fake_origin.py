@@ -3,7 +3,7 @@ import base64
 import json
 import shutil
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -36,7 +36,6 @@ class FakeOrigin:
         self.result_after = 0          # RESULT.yaml GETs answered 404 first
         self.requests = []             # (method, rel, scope-kind) log
         self._gets = {}
-        self._n = 0
         self._lock = threading.Lock()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -54,9 +53,13 @@ class FakeOrigin:
         login, rid = parts[1], parts[3]
         req = yaml.safe_load(body)
         with self._lock:
-            self._n += 1
-            version = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{self._n}"
-        share = self.path(f"/users/{login}/{req['workflow']}/{version}")
+            now = datetime.now(timezone.utc)
+            while True:
+                version = now.strftime("%Y%m%dT%H%M%SZ") + "-" + req["commit"][:7]
+                share = self.path(f"/users/{login}/{req['workflow']}/{version}")
+                if not share.exists():
+                    break
+                now += timedelta(seconds=1)
         share.mkdir(parents=True)
         shutil.copy(self.path(f"/users/{login}/.requests/{rid}/repo.bundle"),
                     share / "repo.bundle")
