@@ -1,4 +1,4 @@
-"""`fdp-cli cmf`: sync git + DVC data with a device's CMF store, and share."""
+"""`fdp cmf`: sync git + DVC data with a device's CMF store, and share."""
 
 
 class CmfError(Exception):

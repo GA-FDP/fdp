@@ -57,7 +57,7 @@ class TestAuthTokens(unittest.TestCase):
     def test_read_without_a_terminal_says_how_to_log_in(self):
         with mock.patch.object(S.auth, "get_valid_token", return_value=None), \
              mock.patch.object(S.auth, "_auto_login_allowed", return_value=False):
-            with self.assertRaisesRegex(CmfError, "fdp-cli login"):
+            with self.assertRaisesRegex(CmfError, "fdp login"):
                 S.AuthTokens(self.handle).read()
 
     def test_write_logs_in_with_write(self):

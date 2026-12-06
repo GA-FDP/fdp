@@ -1,4 +1,4 @@
-"""`fdp-cli cmf …` subcommands."""
+"""`fdp cmf …` subcommands."""
 from __future__ import annotations
 
 import argparse
@@ -62,7 +62,7 @@ def do_push(args, cwd="."):
         return
     if subprocess.run(["git", "push"], cwd=repo).returncode:
         raise CmfError("Data is in the store, but `git push` failed. Pull, merge, "
-                       "then run `fdp-cli cmf push` again.")
+                       "then run `fdp cmf push` again.")
 
 
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -108,7 +108,7 @@ def do_pull(args, cwd="."):
         if subprocess.run(["git", "pull", "--ff-only"], cwd=repo).returncode:
             raise CmfError("`git pull --ff-only` failed: your branch and its upstream "
                            "have diverged. Run `git pull` or `git pull --rebase` "
-                           "yourself, then `fdp-cli cmf pull`.")
+                           "yourself, then `fdp cmf pull`.")
     _pull(repo, s, args.targets)
 
 
@@ -189,7 +189,7 @@ def do_token(args):
         sys.exit(1)
     tok = auth.get_valid_token(handle)
     if not tok:
-        print("no valid FDP read token; run `fdp-cli login`", file=sys.stderr)
+        print("no valid FDP read token; run `fdp login`", file=sys.stderr)
         sys.exit(1)
     print(tok)
 

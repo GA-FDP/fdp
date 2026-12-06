@@ -65,7 +65,7 @@ class TestReadRemote(unittest.TestCase):
                            env=env, capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertEqual(r.stdout, "")
-        self.assertIn("fdp-cli login", r.stderr)
+        self.assertIn("fdp login", r.stderr)
 
     def test_token_command_ignores_a_fdp_package_in_the_repo(self):
         evil = Path(self.tmp.name) / "evil"
@@ -81,7 +81,7 @@ class TestReadRemote(unittest.TestCase):
                            env=env, capture_output=True, text=True, timeout=120)
         self.assertNotIn("SHADOWED", r.stdout + r.stderr)
         self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("fdp-cli login", r.stderr)
+        self.assertIn("fdp login", r.stderr)
 
     def test_remote_goes_to_config_local_without_a_token(self):
         remote.ensure_read_remote(self.src, self.s, command=self.cmd)

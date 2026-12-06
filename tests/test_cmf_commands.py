@@ -190,7 +190,7 @@ class TestCliWiring(unittest.TestCase):
             with self.assertRaises(SystemExit) as cm:
                 C.do_token(SimpleNamespace(device="d3d"))
         self.assertEqual(cm.exception.code, 1)
-        self.assertIn("fdp-cli login", err.getvalue())
+        self.assertIn("fdp login", err.getvalue())
 
 
 if __name__ == "__main__":

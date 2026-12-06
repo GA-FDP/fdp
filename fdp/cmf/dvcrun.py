@@ -23,4 +23,4 @@ def pull_data(repo, session, targets=(), *, command) -> None:
     already logged in: dvc's token command cannot prompt."""
     ensure_read_remote(repo, session, command)
     if dvc_stream(["pull", "-r", REMOTE, *targets], repo):
-        raise CmfError("`dvc pull` failed; run `fdp-cli cmf pull` again to resume")
+        raise CmfError("`dvc pull` failed; run `fdp cmf pull` again to resume")

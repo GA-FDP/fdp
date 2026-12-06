@@ -33,7 +33,7 @@ class AuthTokens:
             self._login()
             tok = auth.get_valid_token(self.handle)
         if tok is None:
-            raise CmfError("no valid FDP read token; run `fdp-cli login`")
+            raise CmfError("no valid FDP read token; run `fdp login`")
         return tok
 
     def write(self, path: str, interactive=None) -> str:
@@ -43,7 +43,7 @@ class AuthTokens:
             tok = auth.get_write_token(self.handle, path)
         if tok is None:
             raise CmfError(f"no write token covering {path}; "
-                           "run `fdp-cli login --write`")
+                           "run `fdp login --write`")
         return tok
 
 
