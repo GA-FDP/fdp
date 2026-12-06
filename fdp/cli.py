@@ -89,7 +89,10 @@ def do_login(args) -> None:
         when = f"{when} ({left} left)"
     else:
         when = "unknown"
-    print(f"Logged in to {result.device} ({result.scope}); "
+    scope = result.scope
+    if result.scopes:
+        scope = f"{scope}: {', '.join(result.scopes)}"
+    print(f"Logged in to {result.device} ({scope}); "
           f"token valid until {when}.")
 
 
@@ -642,7 +645,8 @@ def build_parser() -> argparse.ArgumentParser:
                              help="Acquire/refresh a bearer token via pelican")
     _add_device_arg(p_login)
     p_login.add_argument("--write", action="store_true",
-                         help="Request a write-scoped token (default: read).")
+                         help="Also get create-only tokens for the device's "
+                              "CMF store and your /users area (DIII-D members).")
     p_login.add_argument(
         "--fresh", action="store_true",
         help="Discard the stored login and consent again, for a token with "
