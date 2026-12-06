@@ -1,0 +1,31 @@
+"""The `fdp` DVC remote for reads: WebDAV with a token command, no secret."""
+from __future__ import annotations
+
+from . import CmfError
+from .repo import run
+
+REMOTE = "fdp"
+
+
+def dav_url(session) -> str:
+    url = session.store_url
+    for http, dav in (("https://", "webdavs://"), ("http://", "webdav://")):
+        if url.startswith(http):
+            return dav + url[len(http):]
+    raise CmfError(f"unsupported store URL {url}")
+
+
+def token_command(session) -> str:
+    return f"fdp-cli --device {session.device} cmf token"
+
+
+def ensure_read_remote(repo, session, command=None) -> None:
+    """Add or refresh `fdp` in .dvc/config.local. Never touches another
+    remote, the default remote, or the committed .dvc/config."""
+    url = dav_url(session)
+    cur = run(["dvc", "config", "--local", f"remote.{REMOTE}.url"], repo,
+              check=False).stdout.strip()
+    if cur != url:
+        run(["dvc", "remote", "add", "--local", "--force", REMOTE, url], repo)
+    run(["dvc", "remote", "modify", "--local", REMOTE, "bearer_token_command",
+         command or token_command(session)], repo)
