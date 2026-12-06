@@ -321,6 +321,18 @@ class TestWriteLogin(unittest.TestCase):
         self.assertEqual(result.scopes, ("storage.create:/cmf/store",
                                          "storage.create:/users/alice"))
 
+    def test_reports_the_earliest_expiry_including_the_read_token(self):
+        now = int(time.time())
+        read = _jwt(sub="alice", scope="storage.read:/", exp=now + 600)
+        result, _ = self._login({
+            ("read", "/fdp-d3d"): read,
+            ("write", "/cmf/store/.fdp-login"):
+                _jwt(sub="alice", scope="storage.create:/cmf/store", exp=now + 86400),
+            ("write", "/users/alice/.fdp-login"):
+                _jwt(sub="alice", scope="storage.create:/users/alice", exp=now + 86400),
+        })
+        self.assertEqual(result.exp, now + 600)
+
     def test_caches_each_token_apart_0600(self):
         self._login({
             ("read", "/fdp-d3d"): READ,
