@@ -21,7 +21,9 @@ def dav_url(session) -> str:
 def token_command(session) -> str:
     # .dvc/config.local is machine-local and refreshed by every fdp command, and
     # this works whether or not the `fdp-cli` script is installed or on PATH.
-    return (f"{shlex.quote(sys.executable)} -m fdp "
+    # -I: dvc runs it with cwd = the repo, and a repo (clone, share) must not
+    # shadow fdp via cwd on sys.path; it also ignores PYTHON* and the user site.
+    return (f"{shlex.quote(sys.executable)} -I -m fdp "
             f"--device {shlex.quote(session.device)} cmf token")
 
 

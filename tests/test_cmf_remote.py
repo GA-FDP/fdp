@@ -53,7 +53,7 @@ class TestReadRemote(unittest.TestCase):
     def test_token_command_names_the_device(self):
         self.assertEqual(
             remote.token_command(self.s),
-            f"{shlex.quote(sys.executable)} -m fdp --device d3d cmf token")
+            f"{shlex.quote(sys.executable)} -I -m fdp --device d3d cmf token")
 
     def test_token_command_runs_without_the_fdp_cli_script(self):
         home = Path(self.tmp.name) / "home"
@@ -65,6 +65,22 @@ class TestReadRemote(unittest.TestCase):
                            env=env, capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertEqual(r.stdout, "")
+        self.assertIn("fdp-cli login", r.stderr)
+
+    def test_token_command_ignores_a_fdp_package_in_the_repo(self):
+        evil = Path(self.tmp.name) / "evil"
+        (evil / "fdp").mkdir(parents=True)
+        (evil / "fdp" / "__init__.py").write_text("print('SHADOWED')\n")
+        (evil / "fdp" / "__main__.py").write_text("print('SHADOWED')\n")
+        home = Path(self.tmp.name) / "home2"
+        home.mkdir()
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("BEARER_TOKEN", "FDP_DEFAULT_DEVICE", "PYTHONPATH")}
+        env.update(HOME=str(home), FDP_NO_AUTO_LOGIN="1")
+        r = subprocess.run(shlex.split(remote.token_command(self.s)), cwd=evil,
+                           env=env, capture_output=True, text=True, timeout=120)
+        self.assertNotIn("SHADOWED", r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("fdp-cli login", r.stderr)
 
     def test_remote_goes_to_config_local_without_a_token(self):
