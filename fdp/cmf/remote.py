@@ -1,6 +1,9 @@
 """The `fdp` DVC remote for reads: WebDAV with a token command, no secret."""
 from __future__ import annotations
 
+import shlex
+import sys
+
 from . import CmfError
 from .repo import run
 
@@ -16,7 +19,10 @@ def dav_url(session) -> str:
 
 
 def token_command(session) -> str:
-    return f"fdp-cli --device {session.device} cmf token"
+    # .dvc/config.local is machine-local and refreshed by every fdp command, and
+    # this works whether or not the `fdp-cli` script is installed or on PATH.
+    return (f"{shlex.quote(sys.executable)} -m fdp "
+            f"--device {shlex.quote(session.device)} cmf token")
 
 
 def ensure_read_remote(repo, session, command=None) -> None:

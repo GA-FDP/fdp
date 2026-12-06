@@ -1,4 +1,6 @@
+import os
 import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -36,7 +38,21 @@ class TestReadRemote(unittest.TestCase):
                          self.origin.url.replace("http://", "webdav://") + "/fdp-d3d/cmf/store")
 
     def test_token_command_names_the_device(self):
-        self.assertEqual(remote.token_command(self.s), "fdp-cli --device d3d cmf token")
+        self.assertEqual(
+            remote.token_command(self.s),
+            f"{shlex.quote(sys.executable)} -m fdp --device d3d cmf token")
+
+    def test_token_command_runs_without_the_fdp_cli_script(self):
+        home = Path(self.td.name) / "home"
+        home.mkdir()
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("BEARER_TOKEN", "FDP_DEFAULT_DEVICE")}
+        env.update(HOME=str(home), FDP_NO_AUTO_LOGIN="1")
+        r = subprocess.run(shlex.split(remote.token_command(self.s)),
+                           env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("fdp-cli login", r.stderr)
 
     def test_remote_goes_to_config_local_without_a_token(self):
         remote.ensure_read_remote(self.src, self.s, command=self.cmd)
