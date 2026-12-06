@@ -1,0 +1,218 @@
+"""`fdp-cli cmf …` subcommands."""
+from __future__ import annotations
+
+import argparse
+import functools
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from .. import auth
+from ..devices import resolve_for_capability
+from . import CmfError
+from . import index
+from .dvcrun import pull_data
+from .http import get_file
+from .objects import head_objects
+from .remote import ensure_read_remote, token_command
+from .repo import (SHARE_KEY, VERSION_KEY, config_get, config_set, root,
+                   run, tracked_dirty, upstream)
+from .session import open_session
+from .share import share
+from .upload import upload
+
+_ADDR = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[a-z0-9][a-z0-9._-]{0,63}(/[^/\s]+)?$")
+
+
+def is_share_address(source: str) -> bool:
+    return bool(_ADDR.match(source)) and ":" not in source and not os.path.exists(source)
+
+
+def _cli(fn):
+    """The argparse entry point: user-facing failures exit, handlers stay raw."""
+    @functools.wraps(fn)
+    def wrapper(args):
+        try:
+            return fn(args)
+        except CmfError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(1)
+        except KeyboardInterrupt:
+            print("\nInterrupted; running the same command again resumes.",
+                  file=sys.stderr)
+            sys.exit(130)
+    return wrapper
+
+
+def _setup_remote(repo, s):
+    ensure_read_remote(repo, s, token_command(s))
+
+
+def _pull(repo, s, targets=()):
+    s.read_token()
+    pull_data(repo, s, targets, command=token_command(s))
+
+
+def do_push(args, cwd="."):
+    repo = root(cwd)
+    s = open_session(args.device)
+    upload(s, head_objects(repo), read_token=s.read_token(), store_token=s.store_token())
+    _setup_remote(repo, s)
+    if upstream(repo) is None:
+        print("No upstream branch: data uploaded; nothing to git push.")
+        return
+    if subprocess.run(["git", "push"], cwd=repo).returncode:
+        raise CmfError("Data is in the store, but `git push` failed. Pull, merge, "
+                       "then run `fdp-cli cmf push` again.")
+
+
+def _fetch_version(repo, s, token, login, name, version):
+    meta = index.share_yaml(s, token, login, name, version)
+    with tempfile.TemporaryDirectory() as td:
+        bundle = Path(td) / "repo.bundle"
+        get_file(index.share_url(s, login, name, version) + "/repo.bundle", token, bundle)
+        run(["git", "fetch", "--quiet", str(bundle), "HEAD"], repo)
+    if run(["git", "merge", "--ff-only", "--quiet", meta["commit"]], repo,
+           check=False).returncode:
+        raise CmfError(f"cannot fast-forward to {login}/{name}/{version}: your "
+                       "history has diverged. Commit or stash your changes, then "
+                       f"`git merge {meta['commit'][:12]}` yourself.")
+    config_set(repo, VERSION_KEY, version)
+
+
+def do_pull(args, cwd="."):
+    repo = root(cwd)
+    s = open_session(args.device)
+    dirty = tracked_dirty(repo)
+    if dirty:
+        raise CmfError("uncommitted tracked data: " + ", ".join(dirty)
+                       + "; commit or discard it first")
+    origin = config_get(repo, SHARE_KEY)
+    if origin:
+        token = s.read_token()
+        login, name, version = index.resolve(s, token, origin)
+        if version != config_get(repo, VERSION_KEY):
+            _fetch_version(repo, s, token, login, name, version)
+    elif upstream(repo):
+        if subprocess.run(["git", "pull", "--ff-only"], cwd=repo).returncode:
+            raise CmfError("`git pull --ff-only` failed: your branch and its upstream "
+                           "have diverged. Run `git pull` or `git pull --rebase` "
+                           "yourself, then `fdp-cli cmf pull`.")
+    _pull(repo, s, args.targets)
+
+
+def do_clone(args, cwd="."):
+    s = open_session(args.device)
+    if is_share_address(args.source):
+        token = s.read_token()
+        login, name, version = index.resolve(s, token, args.source)
+        meta = index.share_yaml(s, token, login, name, version)
+        dest = Path(cwd) / (args.dir or name)
+        if dest.exists():
+            raise CmfError(f"{dest} already exists")
+        with tempfile.TemporaryDirectory() as td:
+            bundle = Path(td) / "repo.bundle"
+            get_file(index.share_url(s, login, name, version) + "/repo.bundle",
+                     token, bundle)
+            run(["git", "clone", "--quiet", "--no-checkout", str(bundle), str(dest)], cwd)
+        run(["git", "remote", "remove", "origin"], dest)
+        run(["git", "switch", "--quiet", "-C", "fdp-share", meta["commit"]], dest)
+        config_set(dest, SHARE_KEY, f"{login}/{name}")
+        config_set(dest, VERSION_KEY, version)
+    else:
+        name = args.dir or re.sub(r"\.git$", "", args.source.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1])
+        dest = Path(cwd) / name
+        if subprocess.run(["git", "clone", args.source, str(dest)], cwd=cwd).returncode:
+            raise CmfError(f"`git clone {args.source}` failed")
+    repo = root(dest)
+    _setup_remote(repo, s)
+    if not args.no_pull:
+        _pull(repo, s)
+    print(f"Cloned into {dest}")
+
+
+def do_share(args, cwd="."):
+    repo = root(cwd)
+    share(open_session(args.device), repo, args.name, args.path,
+          wait=not args.no_wait, allow_dirty=args.allow_dirty)
+
+
+def _size(n):
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+
+
+def do_list(args, cwd="."):
+    s = open_session(args.device)
+    token = s.read_token()
+    logins = (index.children(s.users_url, token) if args.all
+              else [args.login or s.login()])
+    shown = 0
+    for login in logins:
+        for name in index.children(f"{s.users_url}/{login}", token):
+            vs = index.versions(s, token, login, name)
+            if not vs:
+                continue
+            try:
+                meta = index.share_yaml(s, token, login, name, vs[-1])
+            except CmfError:
+                continue
+            size = sum(o.get("size", 0) for o in meta.get("outputs") or [])
+            n = len(vs)
+            print(f"{login}/{name}  {vs[-1]}  {str(meta.get('commit', ''))[:12]}  "
+                  f"{_size(size)}  {n} version{'s' if n != 1 else ''}")
+            shown += 1
+    if not shown:
+        print("No shares.")
+
+
+def do_token(args):
+    try:
+        handle = resolve_for_capability("bearer", args.device)
+    except (ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    tok = auth.get_valid_token(handle)
+    if not tok:
+        print("no valid FDP read token; run `fdp-cli login`", file=sys.stderr)
+        sys.exit(1)
+    print(tok)
+
+
+def register(sub, add_device_arg) -> None:
+    p = sub.add_parser("cmf", help="Sync git + DVC data with the CMF store; share")
+    verbs = p.add_subparsers(dest="cmf_command", required=True)
+
+    def verb(name, func, help):
+        v = verbs.add_parser(name, help=help)
+        add_device_arg(v)
+        v.set_defaults(func=func if func is do_token else _cli(func),
+                       needs_env=False)
+        return v
+
+    verb("push", do_push, "Upload this repo's data, then git push")
+    v = verb("pull", do_pull, "git pull (or the share's newest version), then data")
+    v.add_argument("targets", nargs="*", help="Only these outputs")
+    v = verb("clone", do_clone, "Clone a git URL or a share, with its data")
+    v.add_argument("source", help="git URL, or <login>/<name>[/<version>]")
+    v.add_argument("dir", nargs="?", default=None)
+    v.add_argument("--no-pull", action="store_true", help="Code only")
+    v = verb("share", do_share, "Publish this commit as an immutable version")
+    v.add_argument("name", nargs="?", default=None)
+    v.add_argument("--path", action="append", default=[],
+                   help="Share only outputs under this prefix (repeatable)")
+    v.add_argument("--no-wait", action="store_true")
+    v.add_argument("--allow-dirty", action="store_true")
+    v = verb("list", do_list, "List shares (yours by default)")
+    v.add_argument("login", nargs="?", default=None)
+    v.add_argument("--all", action="store_true")
+    verb("token", do_token, "Print the read token (used by DVC)")
+    # argparse prints help=SUPPRESS literally for a subcommand: drop its help
+    # entry instead, which hides it from `cmf -h` but keeps it runnable.
+    verbs._choices_actions[:] = [a for a in verbs._choices_actions
+                                 if a.dest != "token"]

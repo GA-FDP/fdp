@@ -25,6 +25,7 @@ from pathlib import Path
 
 from . import auth, config
 from .catalog import catalog
+from .cmf.commands import register as _register_cmf
 from .devices import (
     CAPABILITIES, NoDevicesError, active_handles, resolve_for_capability,
 )
@@ -727,6 +728,7 @@ def build_parser() -> argparse.ArgumentParser:
              "and user-defined).")
     p_be.set_defaults(func=do_backends, needs_env=False)
 
+    _register_cmf(sub, _add_device_arg)
     return parser
 
 
