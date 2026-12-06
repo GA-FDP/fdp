@@ -1,3 +1,4 @@
+import shlex
 import sys
 import tempfile
 import unittest
@@ -24,7 +25,7 @@ class TestReadRemote(unittest.TestCase):
                store_token=STORE, say=lambda m: None)
         script = t / "tok.py"
         script.write_text(f"print({READ!r})\n")
-        self.cmd = f"{sys.executable} {script}"
+        self.cmd = f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}"
 
     def tearDown(self):
         self.origin.close()
@@ -72,7 +73,7 @@ class TestReadRemote(unittest.TestCase):
         bad = Path(self.td.name) / "bad.py"
         bad.write_text("import sys; sys.exit('no valid FDP read token')\n")
         with self.assertRaisesRegex(CmfError, "again"):
-            dvcrun.pull_data(dst, self.s, command=f"{sys.executable} {bad}")
+            dvcrun.pull_data(dst, self.s, command=f"{shlex.quote(sys.executable)} {shlex.quote(str(bad))}")
 
 
 if __name__ == "__main__":
