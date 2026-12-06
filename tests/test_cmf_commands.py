@@ -134,6 +134,28 @@ class TestCommands(unittest.TestCase):
         self.assertIn("alice/wf", out)
         self.assertIn("1 version", out)
 
+    def test_clone_refuses_an_invalid_share_commit(self):
+        for bad in ("--upload-pack=x", "abc123", "A" * 40, None, ""):
+            with mock.patch.object(C.index, "resolve",
+                                   return_value=("alice", "wf", "v1")), \
+                 mock.patch.object(C.index, "share_yaml", return_value={"commit": bad}), \
+                 mock.patch.object(C, "get_file") as get:
+                with self.assertRaisesRegex(CmfError, "alice/wf/v1 has an invalid commit"):
+                    self._run(C.do_clone, self.t, source="alice/wf", dir="x",
+                              no_pull=True)
+            get.assert_not_called()
+        self.assertFalse((self.t / "x").exists())
+
+    def test_pull_refuses_an_invalid_share_commit(self):
+        sh(["git", "config", "--local", SHARE_KEY, "alice/wf"], self.src)
+        with mock.patch.object(C.index, "resolve", return_value=("alice", "wf", "v1")), \
+             mock.patch.object(C.index, "share_yaml",
+                               return_value={"commit": "--upload-pack=x"}), \
+             mock.patch.object(C, "get_file") as get:
+            with self.assertRaisesRegex(CmfError, "invalid commit"):
+                self._run(C.do_pull, self.src, targets=[])
+        get.assert_not_called()
+
     def test_is_share_address(self):
         self.assertTrue(C.is_share_address("alice/wf"))
         self.assertTrue(C.is_share_address("alice/wf/20261202T000000Z-2"))

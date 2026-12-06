@@ -69,17 +69,29 @@ def do_push(args, cwd="."):
                        "then run `fdp-cli cmf push` again.")
 
 
+_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def _share_commit(meta, login, name, version) -> str:
+    """The commit SHARE.yaml names, checked before it reaches git."""
+    commit = meta.get("commit") if isinstance(meta, dict) else None
+    if not isinstance(commit, str) or not _SHA.fullmatch(commit):
+        raise CmfError(f"share {login}/{name}/{version} has an invalid commit")
+    return commit
+
+
 def _fetch_version(repo, s, token, login, name, version):
     meta = index.share_yaml(s, token, login, name, version)
+    commit = _share_commit(meta, login, name, version)
     with tempfile.TemporaryDirectory() as td:
         bundle = Path(td) / "repo.bundle"
         get_file(index.share_url(s, login, name, version) + "/repo.bundle", token, bundle)
         run(["git", "fetch", "--quiet", str(bundle), "HEAD"], repo)
-    if run(["git", "merge", "--ff-only", "--quiet", meta["commit"]], repo,
+    if run(["git", "merge", "--ff-only", "--quiet", commit], repo,
            check=False).returncode:
         raise CmfError(f"cannot fast-forward to {login}/{name}/{version}: your "
                        "history has diverged. Commit or stash your changes, then "
-                       f"`git merge {meta['commit'][:12]}` yourself.")
+                       f"`git merge {commit[:12]}` yourself.")
     config_set(repo, VERSION_KEY, version)
 
 
@@ -110,6 +122,7 @@ def do_clone(args, cwd="."):
         token = s.read_token()
         login, name, version = index.resolve(s, token, args.source)
         meta = index.share_yaml(s, token, login, name, version)
+        commit = _share_commit(meta, login, name, version)
         dest = Path(cwd) / (args.dir or name)
         if dest.exists():
             raise CmfError(f"{dest} already exists")
@@ -119,7 +132,7 @@ def do_clone(args, cwd="."):
                      token, bundle)
             run(["git", "clone", "--quiet", "--no-checkout", str(bundle), str(dest)], cwd)
         run(["git", "remote", "remove", "origin"], dest)
-        run(["git", "switch", "--quiet", "-C", "fdp-share", meta["commit"]], dest)
+        run(["git", "switch", "--quiet", "-C", "fdp-share", commit], dest)
         config_set(dest, SHARE_KEY, f"{login}/{name}")
         config_set(dest, VERSION_KEY, version)
     else:
