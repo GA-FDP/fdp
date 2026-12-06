@@ -38,7 +38,7 @@ class TestCommands(unittest.TestCase):
             with mock.patch.object(C, "open_session",
                                    return_value=fake_session(origin.url)), \
                  mock.patch.object(C, "token_command",
-                                   return_value=f"{sys.executable} {cls.script}"), \
+                                   return_value=f"{shlex.quote(sys.executable)} {shlex.quote(str(cls.script))}"), \
                  redirect_stdout(io.StringIO()):
                 C.do_push(SimpleNamespace(device=None), cwd=src)
         finally:

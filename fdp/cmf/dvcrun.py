@@ -18,10 +18,9 @@ def dvc_stream(args, repo) -> int:
     return p.wait()
 
 
-def pull_data(repo, session, targets=(), command=None) -> None:
-    """Fetch the checked-out commit's data from the store."""
-    if command is None:
-        session.read_token()     # log in now: dvc's token command cannot prompt
+def pull_data(repo, session, targets=(), *, command) -> None:
+    """Fetch the checked-out commit's data from the store. The caller has
+    already logged in: dvc's token command cannot prompt."""
     ensure_read_remote(repo, session, command)
     if dvc_stream(["pull", "-r", REMOTE, *targets], repo):
         raise CmfError("`dvc pull` failed; run `fdp-cli cmf pull` again to resume")

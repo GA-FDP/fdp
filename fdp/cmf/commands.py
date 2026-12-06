@@ -47,10 +47,6 @@ def _cli(fn):
     return wrapper
 
 
-def _setup_remote(repo, s):
-    ensure_read_remote(repo, s, token_command(s))
-
-
 def _pull(repo, s, targets=()):
     s.read_token()
     pull_data(repo, s, targets, command=token_command(s))
@@ -60,7 +56,7 @@ def do_push(args, cwd="."):
     repo = root(cwd)
     s = open_session(args.device)
     upload(s, head_objects(repo), read_token=s.read_token(), store_token=s.store_token())
-    _setup_remote(repo, s)
+    ensure_read_remote(repo, s, token_command(s))
     if upstream(repo) is None:
         print("No upstream branch: data uploaded; nothing to git push.")
         return
@@ -141,9 +137,10 @@ def do_clone(args, cwd="."):
         if subprocess.run(["git", "clone", args.source, str(dest)], cwd=cwd).returncode:
             raise CmfError(f"`git clone {args.source}` failed")
     repo = root(dest)
-    _setup_remote(repo, s)
-    if not args.no_pull:
-        _pull(repo, s)
+    if args.no_pull:
+        ensure_read_remote(repo, s, token_command(s))
+    else:
+        _pull(repo, s)       # sets up the remote itself
     print(f"Cloned into {dest}")
 
 

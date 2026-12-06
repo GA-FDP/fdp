@@ -1,3 +1,4 @@
+import io
 import os
 import shlex
 import shutil
@@ -5,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from fdp.cmf import CmfError
@@ -91,7 +93,10 @@ class TestReadRemote(unittest.TestCase):
     def test_pull_data_streams_filtered_output(self):
         dst = Path(self.tmp.name) / "dst"
         sh(["git", "clone", "-q", str(self.src), str(dst)], self.tmp.name)
-        dvcrun.pull_data(dst, self.s, command=self.cmd)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            dvcrun.pull_data(dst, self.s, command=self.cmd)
+        self.assertNotIn(READ, out.getvalue())
         self.assertEqual((dst / "a.txt").read_text(), "a\n")
 
     def test_pull_failure_says_rerun(self):
@@ -99,8 +104,11 @@ class TestReadRemote(unittest.TestCase):
         sh(["git", "clone", "-q", str(self.src), str(dst)], self.tmp.name)
         bad = Path(self.tmp.name) / "bad.py"
         bad.write_text("import sys; sys.exit('no valid FDP read token')\n")
-        with self.assertRaisesRegex(CmfError, "again"):
-            dvcrun.pull_data(dst, self.s, command=f"{shlex.quote(sys.executable)} {shlex.quote(str(bad))}")
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaisesRegex(CmfError, "again"):
+            dvcrun.pull_data(dst, self.s,
+                             command=f"{shlex.quote(sys.executable)} {shlex.quote(str(bad))}")
+        self.assertIn("ERROR", out.getvalue())     # dvc's output, captured not printed
 
 
 if __name__ == "__main__":

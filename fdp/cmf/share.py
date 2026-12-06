@@ -20,17 +20,15 @@ from .repo import (config_get, config_set, config_unset, edited_code, head, run,
 from .upload import upload
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")   # request.yaml `workflow`
-MAX_BUNDLE = 1 << 30                                   # cmfshare's limit
+MAX_BUNDLE = 1 << 30                                   # cmfshare's limits
+MAX_REQUEST_BYTES = 64 * 1024
+MAX_PATHS = 1000
 _JWT_B = re.compile(rb"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
 
 
 def default_name(repo: Path) -> "str | None":
     name = Path(repo).name.lower()
     return name if NAME_RE.fullmatch(name) else None
-
-
-MAX_REQUEST_BYTES = 64 * 1024                          # cmfshare's limits
-MAX_PATHS = 1000
 
 
 def _safe_relpath(p) -> str:
@@ -136,7 +134,7 @@ def build_bundle(repo, dest: Path):
     return h.hexdigest(), dest.stat().st_size
 
 
-def _submit(session, repo, name, commit, paths, login, say) -> str:
+def _submit(session, repo, name, commit, paths, login) -> str:
     users_token = session.users_token()
     rid = str(uuid.uuid4())
     base = f"{session.users_url}/{login}/.requests/{rid}"
@@ -205,7 +203,7 @@ def share(session, repo, name=None, paths=(), *, wait=True, allow_dirty=False,
                store_token=session.store_token(), say=say)
         say("Note: a share carries this commit's full git history, "
             "readable by every DIII-D member.")
-        rid = _submit(session, repo, name, commit, paths, login, say)
+        rid = _submit(session, repo, name, commit, paths, login)
         say(f"Submitted {login}/{name} at {commit[:12]}. Newly pushed data takes "
             "up to ~45 minutes to verify; Ctrl-C is safe, and running "
             f"`fdp-cli cmf share {name}` again picks this request up.")
