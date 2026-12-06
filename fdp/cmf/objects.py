@@ -29,13 +29,40 @@ class Obj:
         return f"files/md5/{self.md5[:2]}/{self.md5[2:]}"
 
 
-def _outs(text, name):
+def _unpushed(repo, lockname) -> set:
+    """Paths dvc.yaml (beside this dvc.lock) declares cache/push: false.
+    dvc.lock does not record those flags. Templated (`${`) specs are not
+    resolved, so foreach/matrix stages are not covered."""
+    d = lockname[: -len("dvc.lock")]
+    r = run(["git", "show", f"HEAD:{d}dvc.yaml"], repo, check=False)
+    if r.returncode:
+        return set()
+    skip = set()
+    for stage in (yaml.safe_load(r.stdout) or {}).get("stages", {}).values():
+        for key in ("outs", "metrics", "plots"):
+            for item in (stage or {}).get(key) or []:
+                if not isinstance(item, dict):
+                    continue
+                for path, spec in item.items():
+                    if "${" in str(path) or not isinstance(spec, dict):
+                        continue
+                    if spec.get("cache") is False or spec.get("push") is False:
+                        skip.add(path)
+    return skip
+
+
+def _outs(text, name, repo):
     doc = yaml.safe_load(text) or {}
     if name.endswith("dvc.lock"):
+        skip = _unpushed(repo, name)
         for stage in (doc.get("stages") or {}).values():
-            yield from stage.get("outs") or []
+            for out in stage.get("outs") or []:
+                if out.get("path") not in skip:
+                    yield out
     else:
-        yield from doc.get("outs") or []
+        for out in doc.get("outs") or []:
+            if out.get("cache") is not False and out.get("push") is not False:
+                yield out
 
 
 def head_objects(repo) -> "list[Obj]":
@@ -49,7 +76,7 @@ def head_objects(repo) -> "list[Obj]":
     files, dirs = {}, {}
     for name in filter(_is_tracking_file, names):
         text = run(["git", "show", f"HEAD:{name}"], repo).stdout
-        for out in _outs(text, name):
+        for out in _outs(text, name, repo):
             m = out.get("md5")
             if not m:
                 continue

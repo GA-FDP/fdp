@@ -74,6 +74,25 @@ class TestHeadObjects(unittest.TestCase):
         self.assertIn(md5("sp\n"), have)
         self.assertIn(md5("ca\n"), have)
 
+    def test_outs_dvc_push_skips_are_skipped(self):
+        for name, flag in (("nc.txt", "cache"), ("pf.txt", "push")):
+            (self.r / name).write_text(name + "\n")
+            sh(["dvc", "add", "-q", name], self.r)
+            with open(self.r / (name + ".dvc"), "a") as f:
+                f.write(f"  {flag}: false\n")
+        sh(["dvc", "stage", "add", "-q", "-n", "s", "-O", "o.txt",
+            "echo o > o.txt"], self.r)
+        sh(["dvc", "stage", "add", "-q", "-n", "t", "-o", "k.txt",
+            "echo k > k.txt"], self.r)
+        sh(["dvc", "repro", "-q"], self.r)
+        sh(["git", "add", "-A"], self.r)
+        sh(["git", "commit", "-q", "-m", "flags"], self.r)
+        have = [o.md5 for o in O.head_objects(self.r)]
+        for text in ("nc.txt\n", "pf.txt\n", "o\n"):
+            self.assertNotIn(md5(text), have)
+        self.assertIn(md5("k\n"), have)
+        self.assertIn(md5("a\n"), have)
+
 
 if __name__ == "__main__":
     unittest.main()
