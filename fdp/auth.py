@@ -18,7 +18,8 @@ Owns the entire token story behind four public functions
 (get_valid_token / ensure_token / login / logout) so that environment.py
 and cli.py never shell out to `pelican` or touch the credential cache
 directly. Tokens are minted via the `pelican` client's GitHub-OAuth flow
-and cached per-device as bare JWTs under ~/.fdp/cache/.
+and cached per-device as bare JWTs under ~/.fdp/cache/: the read token in
+`<device>.token`, create tokens in `<device>.write-<area>.token`.
 """
 
 import base64
@@ -36,17 +37,40 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 
-def decode_exp(token: str) -> "int | None":
-    """Return a JWT's 'exp' claim (unix seconds), or None if the token is
-    not a decodable JWT or carries no exp. No signature verification."""
+def _claims(token) -> dict:
+    """A JWT's payload as a dict, or {} if it is not a decodable JWT.
+    No signature verification."""
     try:
         payload_b64 = token.split(".")[1]
         padded = payload_b64 + "=" * (-len(payload_b64) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(padded))
-        exp = payload.get("exp")
-        return int(exp) if exp is not None else None
+        claims = json.loads(base64.urlsafe_b64decode(padded))
     except (IndexError, ValueError, TypeError, AttributeError, json.JSONDecodeError):
+        return {}
+    return claims if isinstance(claims, dict) else {}
+
+
+def decode_exp(token: str) -> "int | None":
+    """Return a JWT's 'exp' claim (unix seconds), or None if the token is
+    not a decodable JWT or carries no exp. No signature verification."""
+    exp = _claims(token).get("exp")
+    try:
+        return int(exp) if exp is not None else None
+    except (TypeError, ValueError):
         return None
+
+
+def create_prefixes(token) -> "list[str]":
+    """The namespace paths a token's `storage.create:` scopes name."""
+    scope = _claims(token).get("scope", "")
+    if not isinstance(scope, str):
+        return []
+    return [s.split(":", 1)[1] for s in scope.split()
+            if s.startswith("storage.create:")]
+
+
+def _covers(prefix: str, path: str) -> bool:
+    prefix = prefix.rstrip("/") or "/"
+    return prefix == "/" or path == prefix or path.startswith(prefix + "/")
 
 
 CACHE_MARGIN_SEC = 300
@@ -77,6 +101,29 @@ def _is_expired_jwt(token: str) -> bool:
 
 def _cache_path(handle) -> Path:
     return Path.home() / ".fdp" / "cache" / f"{handle.schema.name}.token"
+
+
+#: One cache file per write template: the issuer grants one per token.
+_WRITE_AREAS = ("store", "users")
+
+#: GitHub logins: what the issuer's /users/$USER template substitutes.
+_LOGIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
+
+#: FDP_WRITE_TOKEN overrides the write caches, as BEARER_TOKEN does reads.
+WRITE_TOKEN_ENV = "FDP_WRITE_TOKEN"
+
+
+def _write_cache_path(handle, area: str) -> Path:
+    return (Path.home() / ".fdp" / "cache"
+            / f"{handle.schema.name}.write-{area}.token")
+
+
+def cmf_store(handle):
+    """The device's cmf_store locator, or None."""
+    for loc in handle.schema.locators:
+        if getattr(loc, "kind", None) == "cmf_store":
+            return loc
+    return None
 
 
 def _read_token_file(path) -> "str | None":
@@ -130,6 +177,10 @@ class AuthError(Exception):
     """Token acquisition failed (pelican missing, flow aborted, etc.)."""
 
 
+class WriteAccessDenied(AuthError):
+    """The issuer would not grant a create token for a prefix."""
+
+
 @dataclass
 class CachedToken:
     """In-memory result of login() for the CLI summary. NOT the on-disk
@@ -137,6 +188,7 @@ class CachedToken:
     device: str
     scope: str
     exp: "int | None"
+    scopes: tuple = ()
 
 
 def _token_from_json(text: str) -> "str | None":
@@ -370,6 +422,10 @@ def _run_pelican(cmd) -> "_PtyResult":
 # reset or replaced issuer leaves every earlier user unable to log in.
 _UNKNOWN_CLIENT = '"invalid_client"'
 
+# pelican's message when the issuer's token does not cover the requested
+# path: no template grants it (e.g. a user outside the template's group).
+_NOT_GRANTED = "acquired token not valid for"
+
 
 def _client_prefix(pelican_root: str) -> str:
     return urlparse(pelican_root).path.rstrip("/")
@@ -387,7 +443,7 @@ def _drop_client_registration(pelican: str, pelican_root: str) -> None:
 
 
 def _pelican_get_token(pelican_root: str, *, write: bool = False,
-                       fresh: bool = False) -> str:
+                       fresh: bool = False, path: str = "") -> str:
     """Run the pelican OAuth flow and return the raw JWT.
 
     pelican returns its stored token until that token's own expiry, with no
@@ -399,13 +455,17 @@ def _pelican_get_token(pelican_root: str, *, write: bool = False,
     proceed when the cached refresh token has expired -- the case where
     piping stdout would make `fdp login` fail with "must be run in a
     terminal".
+
+    `path` is namespace-relative: the token is requested for
+    `pelican_root + path`, while the stored login is still named by
+    `pelican_root`.
     """
     pelican = shutil.which("pelican")
     if pelican is None:
         raise AuthError("pelican client not found in environment")
     scope = "write" if write else "read"
-    cmd = [pelican, "credentials", "token", "get", scope, pelican_root,
-           "--json"]
+    url = pelican_root.rstrip("/") + path if path else pelican_root
+    cmd = [pelican, "credentials", "token", "get", scope, url, "--json"]
     if fresh:
         _drop_client_registration(pelican, pelican_root)
     result = _run_pelican(cmd)
@@ -415,6 +475,8 @@ def _pelican_get_token(pelican_root: str, *, write: bool = False,
             f"{_client_prefix(pelican_root)}; registering again.\n")
         _drop_client_registration(pelican, pelican_root)
         result = _run_pelican(cmd)
+    if result.returncode != 0 and _NOT_GRANTED in result.output:
+        raise WriteAccessDenied(f"the issuer granted no token for {url}")
     if result.returncode != 0:
         raise AuthError(
             f"pelican token request failed (exit {result.returncode})")
@@ -424,11 +486,10 @@ def _pelican_get_token(pelican_root: str, *, write: bool = False,
     return token
 
 
-def _write_cache(handle, token: str) -> None:
-    path = _cache_path(handle)
+def _write_token_file(path: Path, token: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(path.parent, 0o700)
-    tmp = path.with_suffix(".token.tmp")
+    tmp = path.with_name(path.name + ".tmp")
     # Create with 0o600 from the start so the token is never briefly
     # world-readable under a permissive umask. O_TRUNC overwrites any
     # stale tmp from a crashed run; the explicit chmod fixes the mode of
@@ -440,34 +501,94 @@ def _write_cache(handle, token: str) -> None:
     os.replace(tmp, path)
 
 
+def _write_cache(handle, token: str) -> None:
+    _write_token_file(_cache_path(handle), token)
+
+
 def login(handle, *, write: bool = False,
           fresh: bool = False) -> "CachedToken | None":
-    """Get a token via pelican and cache it. Returns None when the device
+    """Get the read token via pelican and cache it; with write=True also get
+    one create token per cmf_store prefix. Returns None when the device
     declares no bearer auth (a no-op the CLI reports friendlily)."""
     env_var = bearer_env(handle)
     if env_var is None:
         return None
+    name = handle.schema.name
     pelican_root = handle.schema.pelican_root
     if not pelican_root:
         raise AuthError(
-            f"device '{handle.schema.name}' has no pelican_root; "
-            "cannot mint a token")
-    token = _pelican_get_token(pelican_root, write=write, fresh=fresh)
+            f"device '{name}' has no pelican_root; cannot mint a token")
+    store = cmf_store(handle)
+    if write and store is None:
+        raise AuthError(f"device '{name}' has no CMF store; "
+                        "there is nothing to write to")
+    token = _pelican_get_token(pelican_root, fresh=fresh)
     _write_cache(handle, token)
-    return CachedToken(device=handle.schema.name,
-                       scope="write" if write else "read",
-                       exp=decode_exp(token))
+    if not write:
+        return CachedToken(device=name, scope="read", exp=decode_exp(token))
+    return _login_write(handle, store, pelican_root, token)
+
+
+def _login_write(handle, store, pelican_root: str,
+                 read_token: str) -> CachedToken:
+    login_name = _claims(read_token).get("sub")
+    if not isinstance(login_name, str) or not _LOGIN_RE.match(login_name):
+        raise AuthError("the read token carries no usable login (its 'sub' "
+                        "claim), so your /users area cannot be named")
+    targets = {"store": store.store_path,
+               "users": f"{store.users_path}/{login_name}"}
+    scopes, exps = [], []
+    for area, prefix in targets.items():
+        try:
+            tok = _pelican_get_token(pelican_root, write=True,
+                                     path=f"{prefix}/.fdp-login")
+        except WriteAccessDenied:
+            raise WriteAccessDenied(
+                f"no write access to {prefix} on {handle.schema.name}: "
+                "create tokens are for DIII-D members") from None
+        granted = create_prefixes(tok)
+        if not any(_covers(p, prefix) for p in granted):
+            raise WriteAccessDenied(
+                f"the issuer granted no create scope covering {prefix}")
+        _write_token_file(_write_cache_path(handle, area), tok)
+        scopes += [f"storage.create:{p}" for p in granted]
+        exps.append(decode_exp(tok))
+    known = [e for e in exps if e is not None]
+    return CachedToken(device=handle.schema.name, scope="write",
+                       exp=min(known) if known else None,
+                       scopes=tuple(scopes))
+
+
+def get_write_token(handle, path: str, explicit=None) -> "str | None":
+    """A create token whose scope covers namespace `path`, or None. Never
+    interactive, and never a read token: BEARER_TOKEN and ~/.fdp/token
+    are not consulted."""
+    if explicit:
+        return explicit
+    env_tok = os.environ.get(WRITE_TOKEN_ENV)
+    if env_tok and not _is_expired_jwt(env_tok):
+        return env_tok
+    for area in _WRITE_AREAS:
+        tok = _read_token_file(_write_cache_path(handle, area))
+        if tok and _is_unexpired(tok) and any(
+                _covers(p, path) for p in create_prefixes(tok)):
+            return tok
+    return None
 
 
 def logout(handle) -> bool:
-    """Delete the device's managed cache file. Returns whether one was
-    removed."""
-    path = _cache_path(handle)
-    try:
-        path.unlink()
-        return True
-    except FileNotFoundError:
-        return False
+    """Delete the device's cached read and write tokens. Returns whether
+    any file was removed."""
+    removed = False
+    paths = [_cache_path(handle)] + [
+        _write_cache_path(handle, a) for a in _WRITE_AREAS]
+    for path in paths:
+        try:
+            path.unlink()
+            removed = True
+        except FileNotFoundError:
+            pass
+    return removed
 
 
 def format_remaining(seconds) -> str:
