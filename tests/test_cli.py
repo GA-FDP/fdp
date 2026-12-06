@@ -386,6 +386,40 @@ class TestCliLoginLogout(unittest.TestCase):
                 cli.main()
             self.assertEqual(login_mock.call_args.kwargs.get("write"), True)
 
+    def test_login_write_reports_the_granted_scopes(self):
+        from fdp import cli, auth
+        ct = auth.CachedToken(device="d3d", scope="write", exp=None, scopes=(
+            "storage.create:/cmf/store", "storage.create:/users/alice"))
+        with ExitStack() as stack:
+            _patch_catalog(stack)
+            stack.enter_context(mock.patch.object(
+                sys, "argv", ["fdp", "login", "--write"]))
+            stack.enter_context(
+                mock.patch.object(cli.auth, "login", return_value=ct))
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                cli.main()
+        self.assertIn(
+            "Logged in to d3d (write: storage.create:/cmf/store, "
+            "storage.create:/users/alice); token valid until unknown.",
+            buf.getvalue())
+
+    def test_login_write_denied_exits_1_with_the_reason(self):
+        from contextlib import redirect_stderr
+        from fdp import cli, auth
+        msg = "no write access to /cmf/store on d3d: create tokens are for DIII-D members"
+        with ExitStack() as stack:
+            _patch_catalog(stack)
+            stack.enter_context(mock.patch.object(
+                sys, "argv", ["fdp", "login", "--write"]))
+            stack.enter_context(mock.patch.object(
+                cli.auth, "login", side_effect=auth.WriteAccessDenied(msg)))
+            err = io.StringIO()
+            with redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                cli.main()
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn(f"Login failed: {msg}", err.getvalue())
+
     def test_login_is_not_fresh_by_default(self):
         from fdp import cli, auth
         ct = auth.CachedToken(device="d3d", scope="read", exp=None)
