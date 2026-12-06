@@ -14,7 +14,7 @@
 
 """FDP environment configuration.
 
-Two halves: a *generic* config (XRootD plugin path, thread-affinity vars,
+Two halves: a *generic* config (CA bundle, thread-affinity vars,
 TDSVER, etc.) that applies regardless of tokamak; and a *tokamak* config
 (MDSplus tree paths, PTData index, etc.) from the catalog. Merged into
 ``os.environ`` by ``setup_environment``.
@@ -41,41 +41,13 @@ from .devices import (  # noqa: F401
 from .devices import _CHOOSE_HINT
 
 
-def _get_default_xrd_pluginconfdir() -> str | None:
-    """Find XRootD client plugin config dir based on the active env.
-
-    Order:
-      1. CONDA_PREFIX (set by activated conda envs)
-      2. PREFIX (set by rattler-build inside a recipe test)
-      3. existing XRD_PLUGINCONFDIR env var
-    """
-    conda_prefix = os.getenv("CONDA_PREFIX", None)
-    prefix = os.getenv("PREFIX", None)
-
-    def _plugin_conf_path(base_dir: str) -> str:
-        return os.path.join(base_dir, "etc", "xrootd", "client.plugins.d")
-
-    if conda_prefix is not None:
-        return _plugin_conf_path(conda_prefix)
-    elif prefix is not None:
-        return _plugin_conf_path(prefix)
-    else:
-        val = os.getenv("XRD_PLUGINCONFDIR", None)
-        if val is None:
-            warnings.warn(
-                "XRD_PLUGINCONFDIR is not set. "
-                "This may cause problems with FDP access."
-            )
-        return val
-
-
 def _locator_kinds(handle) -> set:
     if handle is None:
         return set()
     return {l.kind for l in handle.schema.locators}
 
 
-def _has_xrootd_transport(handle) -> bool:
+def _has_pelican_transport(handle) -> bool:
     if handle is None:
         return False
     return any(
@@ -104,15 +76,9 @@ def _generic_config(handle=None) -> dict:
 
     kinds = _locator_kinds(handle)
 
-    # XRootD / Pelican transport — only for pelican/xrootd locators.
-    if _has_xrootd_transport(handle):
-        config.update({
-            "XRDCP_ALLOW_HTTP": "true",
-            "XRD_PELICANUSEAUTHHEADERS": "true",
-            "XRD_CURLDISABLEPREFETCH": "1",
-            "XRD_PLUGINCONFDIR": _get_default_xrd_pluginconfdir() or "",
-            "X509_CERT_FILE": str(env_dir / "ssl" / "cacert.pem"),
-        })
+    # libfdpio reads X509_CERT_FILE as its CA bundle.
+    if _has_pelican_transport(handle):
+        config["X509_CERT_FILE"] = str(env_dir / "ssl" / "cacert.pem")
 
     # MDSplus TDI search path — only with an mds_tree locator. MDSplus takes
     # the first match along the path, so mdsip-fdp's PTDATA2/PTHEAD2 under
@@ -219,7 +185,7 @@ def apply_environment(config: dict, env: dict) -> None:
     Note: ``setdefault`` semantics mean this never *clears* a key already in
     ``env``. FDP assumes one device per process (one device package per pixi
     env); switching devices within a single process would leave the prior
-    device's vars (e.g. ``MAST_*`` vs ``XRD_*``) stale. That is not a
+    device's vars (e.g. ``MAST_*`` vs ``PTDATA_*``) stale. That is not a
     supported workflow.
     """
     if "PATH" in config:
@@ -342,65 +308,13 @@ def setup_environment(
     that one. Env emission is locator-driven. Mutates os.environ in place and
     is safe to call repeatedly.
 
-    Call it before importing toksearch, MDSplus, ptdata or XRootD: loading
-    libXrdCl starts it, and it reads its plugin dir and bearer token then.
+    Call it before importing MDSplus: the mdsip-pelican plugin reads its
+    environment when MDSplus loads it.
     """
-    # Loading the catalog imports device packages, which may set env vars
-    # and start XrdCl themselves; compare against the env XrdCl started with.
-    started = _xrdcl_started()
-    before = dict(os.environ)
     handles = active_handles(device)
-    if not started:
-        started = _xrdcl_started()
-        before = dict(os.environ)
-    read_at_start = ["XRD_PLUGINCONFDIR"] + [
-        e for e in (auth.bearer_env(h) for h in handles) if e]
-
     apply_environment(compose_device_config(handles), os.environ)
 
     for key, value in overrides.items():
         os.environ[key] = str(value)
 
     _apply_tokens(handles, bearer_token, auto_login)
-    if started:
-        _warn_too_late_for_xrdcl(
-            [k for k in dict.fromkeys(read_at_start)
-             if os.environ.get(k) != before.get(k)])
-
-
-class XrdClStartedWarning(RuntimeWarning):
-    """setup_environment() changed a value XrdCl had already read."""
-
-
-def _xrdcl_started() -> bool:
-    # libXrdCl starts from a static initializer, so loaded means started;
-    # MDSplus and ptdata load it too, not only the Python bindings.
-    if sys.platform == "darwin":
-        return any("libXrdCl" in name for name in _dyld_images())
-    try:
-        with open("/proc/self/maps") as maps:
-            return "libXrdCl" in maps.read()
-    except OSError:
-        return "pyxrootd.client" in sys.modules or "MDSplus" in sys.modules
-
-
-def _dyld_images() -> list:
-    import ctypes
-    libc = ctypes.CDLL(None)
-    libc._dyld_get_image_name.restype = ctypes.c_char_p
-    libc._dyld_get_image_name.argtypes = [ctypes.c_uint32]
-    names = (libc._dyld_get_image_name(i)
-             for i in range(libc._dyld_image_count()))
-    return [n.decode(errors="replace") for n in names if n]
-
-
-def _warn_too_late_for_xrdcl(changed: list) -> None:
-    if not changed:
-        return
-    warnings.warn(
-        f"setup_environment() set {', '.join(changed)} after the XRootD "
-        "client had already started in this process, so XRootD will not see "
-        "the change and MDSplus reads over Pelican will fail (TreeFOPENR). "
-        "Call setup_environment() before importing toksearch, MDSplus, "
-        "ptdata or XRootD, or launch the process under `fdp run`.",
-        XrdClStartedWarning, stacklevel=3)

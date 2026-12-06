@@ -19,12 +19,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "fdp"
 dynamic = ["version"]
-description = "Fusion Data Platform CLI: Pelican/XRootD environment, OSDF browsing, AI-assistant skills, conversational LLM frontend"
+description = "Fusion Data Platform CLI: Pelican environment, OSDF browsing, AI-assistant skills, conversational LLM frontend"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
 # Runtime deps are enforced via recipe/recipe.yaml for conda installs;
-# pip users get nothing automatically since xrdcl-pelican is conda-only.
 dependencies = []
 
 [project.scripts]
