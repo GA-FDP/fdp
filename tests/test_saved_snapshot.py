@@ -181,10 +181,10 @@ if __name__ == "__main__":
 
 class TestItRestartsWithTheComposedEnvironment(unittest.TestCase):
     """Some subcommands read the store in THIS process, and that cannot work
-    when the environment is composed in Python: libXrdCl and libfdpio read
-    XRD_PLUGINCONFDIR and BEARER_TOKEN in their static initialisers, long
-    before `setup_environment` assigns to os.environ. `fdp catalog` reported
-    "no catalog found" against a healthy store because of it."""
+    when the environment is composed in Python: C libraries may read their
+    environment once, when they load, before `setup_environment` assigns to
+    os.environ. Under XRootD, `fdp catalog` reported "no catalog found"
+    against a healthy store because of it."""
 
     def _args(self, **kw):
         from types import SimpleNamespace
