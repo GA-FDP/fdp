@@ -1,0 +1,212 @@
+"""Publish HEAD as an immutable version under <users>/<login>/<name>/."""
+from __future__ import annotations
+
+import hashlib
+import re
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+
+import yaml
+
+from . import CmfError
+from .http import put_file, request
+from .objects import head_objects
+from .repo import config_get, config_set, config_unset, head, run, tracked_dirty
+from .upload import upload
+
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")   # request.yaml `workflow`
+MAX_BUNDLE = 1 << 30                                   # cmfshare's limit
+_JWT_B = re.compile(rb"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
+
+
+def default_name(repo: Path) -> "str | None":
+    name = Path(repo).name.lower()
+    return name if NAME_RE.fullmatch(name) else None
+
+
+MAX_REQUEST_BYTES = 64 * 1024                          # cmfshare's limits
+MAX_PATHS = 1000
+
+
+def _safe_relpath(p) -> str:
+    """cmfshare.layout.safe_relpath: relative, no empty, '.' or '..' part."""
+    ok = isinstance(p, str) and p and "\x00" not in p and "\\" not in p \
+        and not p.startswith("/") and not any(ord(c) < 0x20 or ord(c) == 0x7F for c in p)
+    if ok:
+        for part in p.split("/"):
+            if part in ("", ".", "..") or len(part.encode("utf-8", "surrogatepass")) > 255:
+                ok = False
+    if not ok:
+        raise CmfError(f"bad path {p!r}: must be relative, with no '..', '.' "
+                       "or empty component")
+    return p
+
+
+def _request_doc(name, commit, sha, size, paths) -> dict:
+    doc = {"schema": "share-request-1", "workflow": name, "commit": commit,
+           "bundle": {"sha256": sha, "size": size}}
+    if paths:
+        doc["paths"] = list(paths)
+    return doc
+
+
+def check_paths(name, commit, paths) -> "list[str]":
+    """Validate paths like the daemon (trailing '/' stripped) and bound the
+    request.yaml they produce; returns the cleaned list."""
+    paths = list(paths)
+    if len(paths) > MAX_PATHS:
+        raise CmfError(f"at most {MAX_PATHS} paths may be shared, got {len(paths)}")
+    clean = [_safe_relpath(p.rstrip("/") if isinstance(p, str) else p) for p in paths]
+    clean = list(dict.fromkeys(clean))
+    probe = yaml.safe_dump(_request_doc(name, commit, "0" * 64, MAX_BUNDLE, clean),
+                           sort_keys=False).encode()
+    if len(probe) > MAX_REQUEST_BYTES:
+        raise CmfError("the request would be larger than 64 KiB; share fewer paths")
+    return clean
+
+
+def pending_key(name, commit) -> str:
+    # git config variable names must start with a letter, hence the "c".
+    return f"fdp-pending.{name}.c{commit}"
+
+
+def scan_history(repo, commit) -> "list[str]":
+    """Blobs, commits and tags reachable from commit that contain a
+    JWT-shaped string, as '<sha12> <path or type>'."""
+    lines = run(["git", "rev-list", "--objects", commit], repo).stdout.splitlines()
+    where = {}
+    for line in lines:
+        sha, _, path = line.partition(" ")
+        where.setdefault(sha, path)
+    check = subprocess.run(["git", "cat-file", "--batch-check"], cwd=repo, check=True,
+                           input="\n".join(where) + "\n", capture_output=True,
+                           text=True).stdout.split("\n")
+    wanted = [c.split()[0] for c in check
+              if len(c.split()) == 3 and c.split()[1] in ("blob", "commit", "tag")]
+    proc = subprocess.Popen(["git", "cat-file", "--batch"], cwd=repo,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+    def feed():
+        try:
+            for sha in wanted:
+                proc.stdin.write(sha.encode() + b"\n")
+        except OSError:
+            pass                      # the reader gave up; it reports the error
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+    t = threading.Thread(target=feed)
+    t.start()
+    hits = []
+    try:
+        for _ in wanted:
+            header = proc.stdout.readline().split()
+            if len(header) != 3:
+                raise CmfError("git cat-file --batch returned an unexpected reply")
+            sha, kind, size = header
+            data = proc.stdout.read(int(size))
+            proc.stdout.read(1)       # the newline after each object
+            if _JWT_B.search(data):
+                sha = sha.decode()
+                hits.append(f"{sha[:12]} {where.get(sha) or kind.decode()}")
+        return hits
+    finally:
+        if proc.poll() is None and t.is_alive():
+            proc.kill()
+        t.join()
+        proc.stdout.close()
+        proc.wait()
+
+
+def build_bundle(repo, dest: Path):
+    run(["git", "bundle", "create", "--quiet", str(dest), "HEAD"], repo)
+    h = hashlib.sha256()
+    with open(dest, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest(), dest.stat().st_size
+
+
+def _submit(session, repo, name, commit, paths, login, say) -> str:
+    users_token = session.users_token()
+    rid = str(uuid.uuid4())
+    base = f"{session.users_url}/{login}/.requests/{rid}"
+    with tempfile.TemporaryDirectory() as td:
+        bundle = Path(td) / "repo.bundle"
+        sha, size = build_bundle(repo, bundle)
+        if size > MAX_BUNDLE:
+            raise CmfError(f"the bundle is {size} bytes; the limit is {MAX_BUNDLE}")
+        status = put_file(base + "/repo.bundle", users_token, bundle)
+        if status not in (200, 201, 204):
+            raise CmfError(f"uploading the bundle: HTTP {status}")
+    doc = _request_doc(name, commit, sha, size, paths)
+    status, _ = request("PUT", base + "/request.yaml", users_token,
+                        data=yaml.safe_dump(doc, sort_keys=False).encode())
+    if status not in (200, 201, 204):
+        raise CmfError(f"uploading the request: HTTP {status}")
+    config_set(repo, pending_key(name, commit), rid)
+    return rid
+
+
+def _result(session, read_token, login, rid):
+    url = f"{session.users_url}/{login}/.requests/{rid}/RESULT.yaml"
+    status, body = request("GET", url, read_token)
+    if status == 404:
+        return None
+    if status != 200:
+        raise CmfError(f"reading the share result: HTTP {status}")
+    return yaml.safe_load(body)
+
+
+def share(session, repo, name=None, paths=(), *, wait=True, allow_dirty=False,
+          say=print, poll=30.0):
+    """Publish HEAD. Returns RESULT.yaml as a dict, or None if not waiting."""
+    name = name or default_name(repo)
+    if not name or not NAME_RE.fullmatch(name):
+        raise CmfError("pass a NAME: lower-case letters, digits, '.', '_', '-'")
+    if not allow_dirty:
+        dirty = tracked_dirty(repo)
+        if dirty:
+            raise CmfError("uncommitted tracked data: " + ", ".join(dirty)
+                           + "; commit it, or pass --allow-dirty")
+    commit = head(repo)
+    paths = check_paths(name, commit, paths)
+    login = session.login()
+    read_token = session.read_token()
+    rid = config_get(repo, pending_key(name, commit))
+    if rid is None:
+        upload(session, head_objects(repo), read_token=read_token,
+               store_token=session.store_token(), say=say)
+        hits = scan_history(repo, commit)
+        if hits:
+            raise CmfError("JWT-shaped strings in the history to be shared: "
+                           + "; ".join(hits))
+        say("Note: a share carries this commit's full git history, "
+            "readable by every DIII-D member.")
+        rid = _submit(session, repo, name, commit, paths, login, say)
+        say(f"Submitted {login}/{name} at {commit[:12]}. Newly pushed data takes "
+            "up to ~45 minutes to verify; Ctrl-C is safe, and running "
+            f"`fdp-cli cmf share {name}` again picks this request up.")
+    else:
+        say(f"A share of {commit[:12]} as {name} is already pending; checking it.")
+    while True:
+        res = _result(session, read_token, login, rid)
+        if res is not None:
+            break
+        if not wait:
+            say("Pending.")
+            return None
+        time.sleep(poll)
+    config_unset(repo, pending_key(name, commit))
+    if res.get("status") != "ok":
+        raise CmfError("share failed: " + "; ".join(res.get("errors") or ["no reason given"]))
+    address = res["share"].split("/", 1)[1]
+    say(f"Shared {res['share']} ({res.get('objects')} objects, {res.get('bytes')} bytes)")
+    say(f"Clone it with: fdp-cli cmf clone {address}")
+    return res
