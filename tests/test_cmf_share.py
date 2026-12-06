@@ -88,6 +88,41 @@ class TestShare(unittest.TestCase):
         sh(["git", "commit", "-q", "-m", "oops"], self.r)
         with self.assertRaisesRegex(CmfError, "notes.md"):
             self._share()
+        self.assertEqual([r for r in self.origin.requests
+                          if r[0] == "PUT" and (r[1] or "").startswith("/cmf/store")], [])
+
+    def test_jwt_shaped_file_name_is_refused(self):
+        name = "eyJ" + "a" * 10 + "." + "b" * 10 + "." + "c" * 10
+        (self.r / name).write_text("x\n")
+        sh(["git", "add", name], self.r)
+        sh(["git", "commit", "-q", "-m", "name"], self.r)
+        hits = SH.scan_history(self.r, "HEAD")
+        self.assertEqual(len(hits), 1)
+        self.assertTrue(hits[0].endswith(f" {name} (name)"))
+        with self.assertRaisesRegex(CmfError, "name"):
+            self._share()
+
+    def test_unreadable_result_is_an_error(self):
+        orig = self.origin._share
+
+        def bad(rel, body):
+            orig(rel, body)
+            rid = rel.strip("/").split("/")[3]
+            self.origin._results[rid] = ("alice", ["not", "a", "mapping"])
+        self.origin._share = bad
+        with self.assertRaisesRegex(CmfError, "unreadable share result"):
+            self._share()
+
+    def test_unreadable_errors_field_is_an_error(self):
+        orig = self.origin._share
+
+        def bad(rel, body):
+            orig(rel, body)
+            rid = rel.strip("/").split("/")[3]
+            self.origin._results[rid] = ("alice", {"status": "error", "errors": "x"})
+        self.origin._share = bad
+        with self.assertRaisesRegex(CmfError, "unreadable share result"):
+            self._share()
 
     def _no_request(self):
         self.assertFalse(self.origin.path("/users/alice/.requests").exists())

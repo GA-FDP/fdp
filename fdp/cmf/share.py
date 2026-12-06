@@ -79,9 +79,12 @@ def scan_history(repo, commit) -> "list[str]":
     JWT-shaped string, as '<sha12> <path or type>'."""
     lines = run(["git", "rev-list", "--objects", commit], repo).stdout.splitlines()
     where = {}
+    hits = []
     for line in lines:
         sha, _, path = line.partition(" ")
         where.setdefault(sha, path)
+        if path and _JWT_B.search(path.encode("utf-8", "surrogateescape")):
+            hits.append(f"{sha[:12]} {path} (name)")
     check = subprocess.run(["git", "cat-file", "--batch-check"], cwd=repo, check=True,
                            input="\n".join(where) + "\n", capture_output=True,
                            text=True).stdout.split("\n")
@@ -103,7 +106,6 @@ def scan_history(repo, commit) -> "list[str]":
                 pass
     t = threading.Thread(target=feed)
     t.start()
-    hits = []
     try:
         for _ in wanted:
             header = proc.stdout.readline().split()
@@ -161,7 +163,16 @@ def _result(session, read_token, login, rid):
         return None
     if status != 200:
         raise CmfError(f"reading the share result: HTTP {status}")
-    return yaml.safe_load(body)
+    try:
+        res = yaml.safe_load(body)
+    except yaml.YAMLError:
+        res = None
+    errs = res.get("errors") if isinstance(res, dict) else None
+    if (not isinstance(res, dict)
+            or (errs is not None and not (isinstance(errs, list)
+                                          and all(isinstance(e, str) for e in errs)))):
+        raise CmfError("unreadable share result")
+    return res
 
 
 def share(session, repo, name=None, paths=(), *, wait=True, allow_dirty=False,
@@ -181,12 +192,12 @@ def share(session, repo, name=None, paths=(), *, wait=True, allow_dirty=False,
     read_token = session.read_token()
     rid = config_get(repo, pending_key(name, commit))
     if rid is None:
-        upload(session, head_objects(repo), read_token=read_token,
-               store_token=session.store_token(), say=say)
         hits = scan_history(repo, commit)
         if hits:
             raise CmfError("JWT-shaped strings in the history to be shared: "
                            + "; ".join(hits))
+        upload(session, head_objects(repo), read_token=read_token,
+               store_token=session.store_token(), say=say)
         say("Note: a share carries this commit's full git history, "
             "readable by every DIII-D member.")
         rid = _submit(session, repo, name, commit, paths, login, say)
