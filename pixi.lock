@@ -2691,8 +2691,8 @@ packages:
   timestamp: 1794955807503
 - pypi: ./
   name: fdp
-  version: 0.14.2+2.gef4c216.dirty
-  sha256: 966fa0416637439bf415791d2328f1b5e4b95053ee7e2620d0c27cabd6723baa
+  version: 0.14.2+7.gc4064d0.dirty
+  sha256: 8dffe3cfa58faf76caf4145e4c1d1d4b38d31a46ea629d01c5f9844631ff1578
   requires_python: '>=3.11'
 - conda: https://conda.anaconda.org/ga-fdp/noarch/fdp-0.14.2-pyh4616a5c_0.conda
   sha256: 48ed40832502e0ed6c73d31edd2f624002fb21c2f9e981477d9279cec315b7fb

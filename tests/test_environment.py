@@ -122,7 +122,7 @@ class TestSetupEnvironment(unittest.TestCase):
 
     def test_generic_keys_applied(self):
         setup_environment(bearer_token="dummy")
-        self.assertEqual(os.environ.get("XRDCP_ALLOW_HTTP"), "true")
+        self.assertTrue(os.environ.get("X509_CERT_FILE"))
         self.assertEqual(os.environ.get("MKL_NUM_THREADS"), "1")
         self.assertEqual(os.environ.get("TDSVER"), "7.0")
 
@@ -261,8 +261,7 @@ class TestGenericConfigParity(unittest.TestCase):
 
     _EXPECTED_GENERIC_KEYS = {
         "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS", "OMP_NUM_THREADS", "PATH",
-        "XRDCP_ALLOW_HTTP", "XRD_PELICANUSEAUTHHEADERS",
-        "XRD_CURLDISABLEPREFETCH", "XRD_PLUGINCONFDIR", "X509_CERT_FILE",
+        "X509_CERT_FILE",
         "MDS_PATH", "PTDATA_LOC", "PTDATA_LIBRARY", "PTDATA_PLUGIN_LIB",
         "PTD3D_LIBRARY", "TDSVER",
     }
@@ -287,6 +286,12 @@ class TestGenericConfigParity(unittest.TestCase):
             set(_generic_config(handle).keys()),
             self._EXPECTED_GENERIC_KEYS,
         )
+
+    def test_no_xrd_vars_emitted(self):
+        from fdp.catalog import catalog
+        self.assertEqual(
+            [k for k in _generic_config(catalog["d3d"]) if k.startswith("XRD")],
+            [])
 
     def _mds_path_in(self, env_dir):
         from fdp.catalog import catalog
@@ -321,18 +326,17 @@ class TestGenericConfigParity(unittest.TestCase):
 
 
 class TestMastCleanEnv(unittest.TestCase):
-    """A public, no-XRootD/no-token device gets a clean env."""
+    """A public, no-Pelican/no-token device gets a clean env."""
 
-    _XROOTD_PTDATA_KEYS = (
-        "XRDCP_ALLOW_HTTP", "XRD_PELICANUSEAUTHHEADERS",
-        "XRD_CURLDISABLEPREFETCH", "XRD_PLUGINCONFDIR", "X509_CERT_FILE",
+    _PELICAN_PTDATA_KEYS = (
+        "X509_CERT_FILE",
         "PTDATA_LOC", "PTDATA_LIBRARY", "PTDATA_PLUGIN_LIB", "PTD3D_LIBRARY",
         "MDS_PATH", "TDSVER", "default_tree_path", "PTDATA_JSON_INDEX_DIR",
     )
 
     def setUp(self):
         self._saved = {}
-        for k in self._XROOTD_PTDATA_KEYS + (
+        for k in self._PELICAN_PTDATA_KEYS + (
             "BEARER_TOKEN", "FDP_DEFAULT_DEVICE",
             "MKL_NUM_THREADS", "OMP_NUM_THREADS", "NUMEXPR_NUM_THREADS",
             "MAST_ZARR_BASE_URL", "MAST_ZARR_PROTOCOL", "MAST_ZARR_ENDPOINT",
@@ -359,7 +363,7 @@ class TestMastCleanEnv(unittest.TestCase):
 
     def test_no_xrootd_ptdata_mds_sql_vars(self):
         setup_environment()
-        for k in self._XROOTD_PTDATA_KEYS:
+        for k in self._PELICAN_PTDATA_KEYS:
             self.assertNotIn(k, os.environ, f"{k} should not be set for mast")
 
     def test_universal_vars_present(self):

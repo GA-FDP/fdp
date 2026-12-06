@@ -20,26 +20,18 @@ Public surface:
 - ``setup_environment(device=None, bearer_token=None)``: apply FDP env
   vars to ``os.environ`` for the chosen tokamak.
 - ``mds_tree_path(entries)``: MDSplus search path in mdsip-pelican form.
-- ``FdpFileSystem``: XRootD wrapper used by ``fdp ls``.
+- ``FdpFileSystem``: origin directory listing used by ``fdp ls``.
 """
 
 import os as _os
 
 from .catalog import catalog
 from .environment import setup_environment, apply_environment
+from .filesystem import FdpFileSystem
 from fdp_schema import mds_tree_path
 from . import _version
 
 __version__ = _version.get_versions()["version"]
-
-
-def __getattr__(name):
-    # Importing XRootD starts XrdCl, which reads its plugin dir and token
-    # once; doing that at `import fdp` would defeat setup_environment().
-    if name == "FdpFileSystem":
-        from .filesystem import FdpFileSystem
-        return FdpFileSystem
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def main_logo_path() -> str | None:

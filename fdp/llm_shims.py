@@ -17,7 +17,7 @@
 These are `os.execvpe` shims: fdp's main process is replaced by a fresh
 `python -m toksearch.llm.cli {chat,query}` process, with os.environ
 already containing the resolved FDP env vars. The fresh process picks
-up libfdpio/XRootD env at C-library load time.
+up libfdpio env at C-library load time.
 """
 
 from __future__ import annotations

@@ -162,7 +162,7 @@ class TestCliEnv(unittest.TestCase):
         )
 
     def test_env_d3d_device_emits_gated_exports(self):
-        """The d3d-like device DOES print TDSVER + XRootD exports, pinning
+        """The d3d-like device DOES print TDSVER + Pelican exports, pinning
         the CLI path's locator-gating in both directions."""
         out, _ = _run_cli(["fdp", "env"])
         lines = out.splitlines()
@@ -171,9 +171,13 @@ class TestCliEnv(unittest.TestCase):
             f"missing TDSVER export for d3d: {out!r}",
         )
         self.assertTrue(
-            any(line.startswith("export XRDCP_ALLOW_HTTP=")
+            any(line.startswith("export X509_CERT_FILE=")
                 for line in lines),
-            f"missing XRootD export for d3d: {out!r}",
+            f"missing Pelican CA export for d3d: {out!r}",
+        )
+        self.assertFalse(
+            [line for line in lines if line.startswith("export XRD")],
+            f"XRootD export for d3d: {out!r}",
         )
 
 

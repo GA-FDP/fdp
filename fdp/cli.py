@@ -20,7 +20,6 @@ import shlex
 import subprocess
 import sys
 import time
-import warnings
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -30,8 +29,7 @@ from .devices import (
     CAPABILITIES, NoDevicesError, active_handles, resolve_for_capability,
 )
 from .environment import (
-    XrdClStartedWarning, compose_device_config, resolve_bearer_token,
-    setup_environment,
+    compose_device_config, resolve_bearer_token, setup_environment,
 )
 from .filesystem import FdpFileSystem
 from .llm_shims import do_backends as _llm_do_backends
@@ -709,7 +707,7 @@ def build_parser() -> argparse.ArgumentParser:
     # but must still run where no device contributor is installed (fdp's own
     # dev env). "best-effort" is that middle state: try, warn, continue.
     # Setting it up here is safe precisely because these subcommands execvpe
-    # into a fresh process, so libfdpio and XRootD read the vars at load time.
+    # into a fresh process, so libfdpio reads the vars at load time.
     p_chat.set_defaults(func=do_chat, needs_env=BEST_EFFORT,
                         auto_login=True)
 
@@ -750,14 +748,11 @@ def main(argv=None) -> None:
         # Device resolution can fail (e.g. no default chosen among several
         # registered tokamaks); present it as a clean message, not a traceback.
         try:
-            # The composed env reaches XrdCl through a child or the re-exec.
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", XrdClStartedWarning)
-                setup_environment(
-                    device=args.device,
-                    bearer_token=args.bearer_token or None,
-                    auto_login=getattr(args, "auto_login", False),
-                )
+            setup_environment(
+                device=args.device,
+                bearer_token=args.bearer_token or None,
+                auto_login=getattr(args, "auto_login", False),
+            )
             _reexec_with_composed_env(args)
         except (ValueError, KeyError) as exc:
             # Only "nothing is installed here" is worth continuing past: it

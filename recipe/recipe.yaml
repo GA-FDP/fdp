@@ -26,13 +26,6 @@ requirements:
     - versioneer
   run:
     - python
-    # Use the GA-FDP build of the XRootD Pelican plugin. The plain
-    # `xrdcl-pelican` package also registers the pelican:// URL scheme
-    # via XRootD's plugin manager, so installing both alongside
-    # `libfdpio2 -> xrdcl-pelican-fdp` causes two competing handlers
-    # to race in the test env. Picking the FDP-fork name keeps the
-    # plugin set coherent.
-    - xrdcl-pelican-fdp
     - pelicanplatform >=7.24.3,<8
     # >=0.5.0: the mdsip locator kind (FDP_MDSIP_URL, 0.4.0) and
     # mds_tree_path (0.5.0), which fdp re-exports.
@@ -81,7 +74,9 @@ requirements:
     # but `fdp snapshot` writes and reads fdp-snapshot/2 through it, and
     # an older one neither writes nor verifies /2. Not a run dependency:
     # a constraint, so it binds only where ptdata is installed.
-    - ptdata >=2.11.3
+    # >=2.14.1: fdp no longer emits XRD_* vars, and an older ptdata reads
+    # through libfdpio2 and XRootD, which need them.
+    - ptdata >=2.14.1
 
 tests:
   - script:
@@ -122,7 +117,7 @@ about:
   homepage: https://github.com/GA-FDP/fdp
   license: Apache-2.0
   license_file: LICENSE
-  summary: Fusion Data Platform CLI (Pelican/XRootD env, skills, LLM frontend)
+  summary: Fusion Data Platform CLI (Pelican env, skills, LLM frontend)
   repository: https://github.com/GA-FDP/fdp
 
 extra:
