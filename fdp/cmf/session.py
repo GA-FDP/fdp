@@ -70,6 +70,8 @@ class Session:
         sub = auth._claims(self.read_token()).get("sub")
         if not isinstance(sub, str) or not sub:
             raise CmfError("the read token names no login")
+        if not auth._LOGIN_RE.fullmatch(sub):
+            raise CmfError("the read token names no valid login")
         return sub
 
     def store_token(self, interactive=None) -> str:

@@ -26,6 +26,16 @@ class TestSession(unittest.TestCase):
     def test_login_is_the_read_tokens_sub(self):
         self.assertEqual(fake_session("http://h:1").login(), "alice")
 
+    def test_login_rejects_a_sub_that_is_not_a_login(self):
+        from cmf_helpers import jwt
+        bad = jwt(sub="a/b")
+        tokens = SimpleNamespace(read=lambda interactive=None: bad)
+        s = fake_session("http://h:1")
+        s = type(s)(s.device, s.write_url, s.store_path, s.users_path, tokens)
+        with self.assertRaises(CmfError) as cm:
+            s.login()
+        self.assertIn("no valid login", str(cm.exception))
+
     def test_store_and_users_tokens(self):
         s = fake_session("http://h:1")
         self.assertEqual(s.store_token(), STORE)
