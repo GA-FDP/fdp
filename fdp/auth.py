@@ -544,7 +544,8 @@ def _login_write(handle, store, pelican_root: str,
             pass
     targets = {"store": store.store_path,
                "users": f"{store.users_path}/{login_name}"}
-    scopes, exps = [], []
+    # The summary reports when the first of the three tokens expires.
+    scopes, exps = [], [decode_exp(read_token)]
     for area, prefix in targets.items():
         try:
             tok = _pelican_get_token(pelican_root, write=True,
