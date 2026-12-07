@@ -1,3 +1,5 @@
+import hashlib
+import os
 import shutil
 import tempfile
 import unittest
@@ -5,7 +7,9 @@ from pathlib import Path
 from unittest import mock
 
 from fdp.cmf import CmfError
+from fdp.cmf import http as H
 from fdp.cmf import upload as U
+from fdp.cmf.objects import Obj
 from fdp.cmf.objects import head_objects
 from cmf_helpers import READ, STORE, fake_session, make_repo, needs_tools, no_token_in_tree
 from cmf_fake_origin import FakeOrigin
@@ -52,9 +56,9 @@ class TestUpload(unittest.TestCase):
         objs = head_objects(self.r)
         orig = U.put_file
 
-        def racing(url, token, path):
-            orig(url, token, path)          # someone else's PUT lands first
-            return orig(url, token, path)   # ours then gets 403
+        def racing(url, token, path, opener=None):
+            orig(url, token, path, opener)          # someone else's PUT lands first
+            return orig(url, token, path, opener)   # ours then gets 403
         with mock.patch.object(U, "put_file", side_effect=racing):
             self.assertEqual(U.upload(self.s, objs, read_token=READ,
                                       store_token=STORE, say=self.say.append), 4)
@@ -77,6 +81,75 @@ class TestUpload(unittest.TestCase):
     def test_no_token_lands_in_the_repo(self):
         self._up()
         self.assertEqual(no_token_in_tree(self.r), [])
+
+
+class _Appending:
+    """A file object that appends to its file on the first read."""
+    def __init__(self, fh, path):
+        self.fh, self.path, self.done = fh, path, False
+
+    def read(self, n=-1):
+        if not self.done:
+            self.done = True
+            with open(self.path, "ab") as out:
+                out.write(b"more")
+        return self.fh.read(n)
+
+    def fileno(self):
+        return self.fh.fileno()
+
+    def close(self):
+        self.fh.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.close()
+
+
+class TestUploadFromFd(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.origin = FakeOrigin(Path(self.td.name) / "root")
+        self.s = fake_session(self.origin.url)
+        self.f = Path(self.td.name) / "f.bin"
+        self.f.write_bytes(b"payload")
+        self.md5 = hashlib.md5(b"payload").hexdigest()
+
+    def tearDown(self):
+        self.origin.close()
+        self.td.cleanup()
+
+    def test_object_with_an_opener_is_sent_from_the_fd(self):
+        opened = []
+
+        def opener():
+            opened.append(1)
+            return os.open(self.real, os.O_RDONLY)
+        self.real = self.f
+        missing_path = Path(self.td.name) / "not-there"      # never opened by path
+        obj = Obj(self.md5, missing_path, opener=opener)
+        self.assertTrue(obj.available)
+        self.assertEqual(U.upload(self.s, [obj], read_token=READ, store_token=STORE,
+                                  say=lambda m: None), 1)
+        self.assertEqual(opened, [1])
+        self.assertEqual(self.origin.path("/cmf/store/" + obj.relpath).read_bytes(),
+                         b"payload")
+
+    def test_opener_does_not_change_equality(self):
+        self.assertEqual(Obj(self.md5, self.f, opener=lambda: 0), Obj(self.md5, self.f))
+
+    def test_file_appended_during_upload_refuses(self):
+        real = os.fdopen
+        url = f"{self.s.store_url}/files/md5/{self.md5[:2]}/{self.md5[2:]}"
+        H.request("MKCOL", f"{self.s.store_url}/files", STORE)
+        H.request("MKCOL", f"{self.s.store_url}/files/md5", STORE)
+        H.request("MKCOL", f"{self.s.store_url}/files/md5/{self.md5[:2]}", STORE)
+        with mock.patch.object(H.os, "fdopen",
+                               side_effect=lambda fd, mode: _Appending(real(fd, mode), self.f)):
+            with self.assertRaisesRegex(CmfError, "changed while it was being uploaded"):
+                H.put_file(url, STORE, self.f, opener=lambda: os.open(self.f, os.O_RDONLY))
 
 
 if __name__ == "__main__":

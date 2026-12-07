@@ -32,10 +32,10 @@ def _mkcols(session, obj, token):
 
 def _put(session, obj, store_token, read_token):
     url = f"{session.store_url}/{obj.relpath}"
-    status = put_file(url, store_token, obj.local)
+    status = put_file(url, store_token, obj.local, opener=obj.opener)
     if status == 409:                       # parent missing on this server
         _mkcols(session, obj, store_token)
-        status = put_file(url, store_token, obj.local)
+        status = put_file(url, store_token, obj.local, opener=obj.opener)
     if status in (200, 201, 204):
         return
     # Create-only: a PUT onto an existing object is 403. If it exists now,
