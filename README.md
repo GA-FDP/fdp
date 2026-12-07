@@ -43,7 +43,9 @@ the removal. Earlier versions stay in the store and in every share already made.
 --write`. Data goes to the device's append-only CMF store (d3d:
 `/fdp-d3d/cmf/store`). Everything there, and every share, is readable by all
 DIII-D members, and a share is permanent. A share usually takes a few minutes;
-`share` can be interrupted and run again. The git remote can be anywhere, GitHub
+`share` can be interrupted and run again. A repo share also records the repo's
+https origin URL, readable by all of DIII-D like the rest of the share, unless you
+pass `--no-upstream`. The git remote can be anywhere, GitHub
 included. No token is ever written into your repo. DVC pipelines (`dvc repro`)
 work alongside; `fdp commit`, `push`, `pull` and `share` carry their outputs.
 

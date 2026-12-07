@@ -20,7 +20,7 @@ help text can't: what is permanent, who sees it, and what only the user can do.
 
 | Action | Why it needs the user's yes |
 |---|---|
-| `fdp share [NAME]`, `fdp share NAME --from DIR` | Publishes a permanent snapshot that **every DIII-D member** can read. Neither you nor the user can delete it. Confirm the name (default: the repo folder's name) and that everything in it may be seen by all of DIII-D. |
+| `fdp share [NAME]`, `fdp share NAME --from DIR` | Publishes a permanent snapshot that **every DIII-D member** can read. Neither you nor the user can delete it. Confirm the name (default: the repo folder's name) and that everything in it, including the repo's origin URL (`--no-upstream` omits it), may be seen by all of DIII-D. |
 | `fdp commit --allow-in-git` | Puts a data-looking file into git history, and into every share, for good. The usual answer is `fdp add` it instead. |
 | `fdp rm -f` | Deletes data changes that were never committed; nothing can bring them back. |
 | `fdp commit -a` | Sweeps in edits the user left unstaged, maybe on purpose. Commit what is staged; list the unstaged files and ask. Use `-a` only when they said "everything" or "all my changes". |
