@@ -55,6 +55,45 @@ class TestIndex(unittest.TestCase):
         with self.assertRaisesRegex(CmfError, "<login>/<name>"):
             I.resolve(self.s, READ, "justone")
 
+    def _tag(self, tag, body):
+        tags = self.origin.path("/users/alice/wf/tags")
+        tags.mkdir(exist_ok=True)
+        (tags / tag).write_text(body)
+
+    def test_resolve_follows_a_tag(self):
+        self._tag("paper-v1", "20261201T000000Z-abc1234\n")
+        self.assertEqual(I.resolve(self.s, READ, "alice/wf/paper-v1"),
+                         ("alice", "wf", "20261201T000000Z-abc1234"))
+
+    def test_resolve_unknown_tag(self):
+        with self.assertRaisesRegex(CmfError, "no version or tag nope of alice/wf"):
+            I.resolve(self.s, READ, "alice/wf/nope")
+
+    def test_tag_naming_a_missing_version(self):
+        self._tag("bad", "20991231T000000Z-0000000\n")
+        with self.assertRaisesRegex(CmfError, "tag bad names .*not a version of alice/wf"):
+            I.resolve(self.s, READ, "alice/wf/bad")
+
+    def test_tag_with_garbage_is_refused_briefly(self):
+        self._tag("junk", "not a version\n" * 100)
+        with self.assertRaisesRegex(CmfError, "tag junk names") as cm:
+            I.resolve(self.s, READ, "alice/wf/junk")
+        self.assertLess(len(str(cm.exception)), 300)
+
+    def test_version_shaped_never_reads_a_tag(self):
+        # A version-shaped third part is a version, never a tag (cmfshare and
+        # check_tag refuse version-shaped tags), so no tag file is consulted.
+        self._tag("20991231T000000Z-9999999", "20261201T000000Z-abc1234\n")
+        with self.assertRaisesRegex(CmfError, "no version 20991231T000000Z-9999999"):
+            I.resolve(self.s, READ, "alice/wf/20991231T000000Z-9999999")
+
+    def test_bad_tag_names_are_refused_without_reading_a_tag(self):
+        with mock.patch.object(I, "request", wraps=I.request) as req:
+            for bad in ("..", ".", "Tags", "tags", "a b", "x" * 65):
+                with self.assertRaisesRegex(CmfError, "no version or tag"):
+                    I.resolve(self.s, READ, f"alice/wf/{bad}")
+        self.assertFalse([c for c in req.call_args_list if "/tags" in c.args[1]])
+
     def test_version_names_match_cmfshare(self):
         self.assertTrue(I.VERSION_RE.match("20261206T110000Z-abc1234"))
         for bad in ("20261206T110000Z-1", "20261206T110000Z", "20261206T110000Z-ABC1234"):

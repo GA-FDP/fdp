@@ -13,6 +13,7 @@ from pathlib import Path
 from .. import auth
 from ..devices import resolve_for_capability
 from . import CmfError
+from . import folder
 from . import index
 from .dvcrun import pull_data
 from .http import get_file
@@ -21,7 +22,7 @@ from .remote import ensure_read_remote, token_command
 from .repo import (SHARE_KEY, VERSION_KEY, config_get, config_set, root,
                    run, tracked_dirty, upstream)
 from .session import open_session
-from .share import share
+from .share import _title_ok, share, upstream_url
 from .upload import upload
 from . import worktree
 
@@ -151,8 +152,24 @@ def do_clone(args, cwd="."):
 
 
 def do_share(args, cwd="."):
+    if args.source is not None:
+        if not args.source or args.name is None or not args.title:
+            raise CmfError("fdp share NAME --from DIR --title TITLE: NAME, DIR and "
+                           "--title are required")
+        if args.path or args.allow_dirty or args.no_upstream:
+            raise CmfError("--path, --allow-dirty and --no-upstream are for sharing a "
+                           "repo, not --from")
+        # publish checks the metadata and prints its own progress and notes
+        folder.publish(open_session(args.device), Path(args.source), args.name,
+                       title=args.title, description=args.description, tag=args.tag,
+                       wait=not args.no_wait)
+        return
     repo = root(cwd)
-    share(open_session(args.device), repo, args.name, args.path,
+    meta = {"title": args.title, "description": args.description, "tag": args.tag,
+            "upstream": None if args.no_upstream else upstream_url(repo)}
+    if meta["upstream"]:
+        print(f"Recording upstream {meta['upstream']} (--no-upstream to leave it out)")
+    share(open_session(args.device), repo, args.name, args.path, meta=meta,
           wait=not args.no_wait, allow_dirty=args.allow_dirty)
 
 
@@ -180,8 +197,12 @@ def do_list(args, cwd="."):
                 continue
             size = sum(o.get("size", 0) for o in meta.get("outputs") or [])
             n = len(vs)
+            title = meta.get("title")
+            # another user's SHARE.yaml reaches this terminal: only a title
+            # cmfshare would accept (one line, no control characters)
             print(f"{login}/{name}  {vs[-1]}  {str(meta.get('commit', ''))[:12]}  "
-                  f"{_size(size)}  {n} version{'s' if n != 1 else ''}")
+                  f"{_size(size)}  {n} version{'s' if n != 1 else ''}"
+                  + (f"  {title}" if _title_ok(title) else ""))
             shown += 1
     if not shown:
         print("No shares.")
@@ -205,17 +226,26 @@ def _args_pull(v):
 
 
 def _args_clone(v):
-    v.add_argument("source", help="git URL, or <login>/<name>[/<version>]")
+    v.add_argument("source", help="git URL, or <login>/<name>[/<version or tag>]")
     v.add_argument("dir", nargs="?", default=None)
     v.add_argument("--no-pull", action="store_true", help="Code only")
 
 
 def _args_share(v):
     v.add_argument("name", nargs="?", default=None)
+    v.add_argument("--from", dest="source", metavar="DIR", default=None,
+                   help="Share this folder (no repo needed); needs NAME and --title")
+    v.add_argument("--title", default=None, help="One-line title, recorded in the share")
+    v.add_argument("--description", default=None,
+                   help="What it is; with --from, defaults to the folder's README.md")
+    v.add_argument("--tag", default=None,
+                   help="An immutable name for this version, e.g. paper-v1")
     v.add_argument("--path", action="append", default=[],
                    help="Share only outputs under this prefix (repeatable)")
     v.add_argument("--no-wait", action="store_true")
     v.add_argument("--allow-dirty", action="store_true")
+    v.add_argument("--no-upstream", action="store_true",
+                   help="Do not record the repo's https origin URL")
 
 
 def _args_shares(v):
@@ -280,7 +310,7 @@ VERBS = [
     ("push", do_push, "Upload this repo's data, then git push", None),
     ("pull", do_pull, "git pull (or the share's newest version), then data", _args_pull),
     ("clone", do_clone, "Clone a git URL or a share, with its data", _args_clone),
-    ("share", do_share, "Publish this commit as an immutable version", _args_share),
+    ("share", do_share, "Publish this commit, or a folder (--from), as an immutable version", _args_share),
     ("shares", do_list, "List shares (yours by default)", _args_shares),
     ("token", do_token, "Print the read token (used by DVC)", None),
 ]

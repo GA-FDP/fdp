@@ -47,6 +47,14 @@ DIII-D members, and a share is permanent. A share usually takes a few minutes;
 included. No token is ever written into your repo. DVC pipelines (`dvc repro`)
 work alongside; `fdp commit`, `push`, `pull` and `share` carry their outputs.
 
+**Sharing a folder without a repo.** `fdp share NAME --from DIR --title "…"` publishes a plain
+folder: fdp hashes it where it is, uploads it to the store, and records only a pointer in a
+hidden repo (`~/.local/share/fdp/shares/<device>/NAME`); no copy is made. The description comes
+from `--description` or the folder's `README.md`. Run it again after changing the folder to
+publish a new version; unchanged files are not uploaded again. Like every share it is
+permanent and readable by every DIII-D member. `--tag paper-v1` gives a version a name that
+`fdp clone <login>/NAME/paper-v1` accepts.
+
 ## Devices
 
 `fdp` discovers devices (tokamaks) from installed packages: `toksearch_d3d`

@@ -9,6 +9,7 @@ import yaml
 
 from . import CmfError
 from .http import request
+from .share import _tag_ok
 
 VERSION_RE = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{7}$")   # cmfshare: <stamp>-<commit[:7]>
 
@@ -62,15 +63,32 @@ def share_yaml(session, token, login, name, version) -> dict:
 
 
 def resolve(session, token, address):
-    """'<login>/<name>[/<version>]' -> (login, name, version); latest by default."""
+    """'<login>/<name>[/<version or tag>]' -> (login, name, version); latest
+    by default. A tag is the 0444 file <name>/tags/<tag> holding a version;
+    tags are never version-shaped, so a version-shaped part is a version."""
     parts = address.strip("/").split("/")
     if len(parts) not in (2, 3):
-        raise CmfError("a share address is <login>/<name>[/<version>]")
+        raise CmfError("a share address is <login>/<name>[/<version or tag>]")
     login, name = parts[0], parts[1]
     vs = versions(session, token, login, name)
     if not vs:
         raise CmfError(f"no share {login}/{name}")
-    version = parts[2] if len(parts) == 3 else vs[-1]
+    if len(parts) == 2:
+        return login, name, vs[-1]
+    want = parts[2]
+    if VERSION_RE.match(want):
+        if want not in vs:
+            raise CmfError(f"no version {want} of {login}/{name}")
+        return login, name, want
+    if not _tag_ok(want):              # never build a URL from a non-tag name
+        raise CmfError(f"no version or tag {want!r} of {login}/{name}")
+    status, body = request("GET", f"{session.users_url}/{login}/{name}/tags/{want}", token)
+    if status == 404:
+        raise CmfError(f"no version or tag {want} of {login}/{name}")
+    if status != 200:
+        raise CmfError(f"reading tag {want} of {login}/{name}: HTTP {status}")
+    version = body.decode("utf-8", "replace").strip()
     if version not in vs:
-        raise CmfError(f"no version {version} of {login}/{name}")
+        shown = version if len(version) <= 64 else version[:64] + "..."
+        raise CmfError(f"tag {want} names {shown!r}, which is not a version of {login}/{name}")
     return login, name, version
