@@ -467,6 +467,26 @@ class TestPublish(unittest.TestCase):
         with self.assertRaisesRegex(CmfError, "--description"):
             self._pub(name="other")
 
+    def test_crlf_readme_is_normalised(self):
+        (self.d / "README.md").write_bytes(b"Fits by hand.\r\nSecond line.\rThird.\r\n")
+        self.assertEqual(self._pub()["status"], "ok")
+        self.assertEqual(self.origin.last_request["description"],
+                         "Fits by hand.\nSecond line.\nThird.\n")
+
+    def test_overlong_readme_names_readme_and_suggests_description(self):
+        (self.d / "README.md").write_text("x" * 9000 + "\n")
+        with self.assertRaisesRegex(CmfError, r"^README\.md can't be used as the description "
+                                    r"\(.*8192.*\); pass --description"):
+            self._pub()
+        self.assertEqual(self._commits(), 0)
+        self.assertEqual(self._pub(description="short")["status"], "ok")
+
+    def test_control_character_in_readme_names_readme(self):
+        (self.d / "README.md").write_text("bell \x07 here\n")
+        with self.assertRaisesRegex(CmfError, r"^README\.md can't be used as the description "
+                                    r"\(.*control.*\); pass --description"):
+            self._pub()
+
     def test_title_required(self):
         with self.assertRaisesRegex(CmfError, "title"):
             self._pub(title="")

@@ -16,7 +16,8 @@ from . import CmfError
 from .objects import Obj
 from .remote import ensure_read_remote
 from .repo import JWT_B, config_get, head, run, shares_root
-from .share import NAME_RE, _safe_relpath, check_meta, read_shared, share, shared_key
+from .share import (MAX_DESCRIPTION, NAME_RE, _description_ok, _safe_relpath, check_meta,
+                    read_shared, share, shared_key)
 from .upload import upload
 
 MAX_FILES = 1_000_000          # cmfshare's object limit per share
@@ -197,13 +198,30 @@ def state_dir(device: str, name: str) -> Path:
     return shares_root() / device / name
 
 
+def _readme_description(p: Path) -> str:
+    """The README's text with CRLF and lone CR line ends made LF; refused,
+    naming the file, if cmfshare would not take it as a description."""
+    text = p.read_bytes().decode("utf-8", errors="replace")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if not _description_ok(text):
+        if len(text.encode("utf-8", "surrogatepass")) > MAX_DESCRIPTION:
+            why = f"it is over {MAX_DESCRIPTION} bytes"
+        elif not text.strip():
+            why = "it is empty"
+        else:
+            why = "it has a control or bidi character"
+        raise CmfError(f"{p.name} can't be used as the description ({why}); "
+                       "pass --description")
+    return text
+
+
 def description_for(src: Path, given) -> str:
     if given:
         return given
     for n in ("README.md", "README.txt"):
         p = Path(src) / n
         if p.is_file() and not p.is_symlink():
-            return p.read_text(encoding="utf-8", errors="replace")
+            return _readme_description(p)
     raise CmfError("pass --description, or put a README.md in the folder: a share with "
                    "no description cannot be judged when it is proposed as a dataset")
 
