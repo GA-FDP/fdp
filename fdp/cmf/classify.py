@@ -29,14 +29,14 @@ CODE_EXTS = frozenset("""
     .yaml .yml .toml .json .cfg .ini .sql .cmake .mk .html .css
 """.split())
 
-_SIZE = re.compile(r"(\d+(?:\.\d+)?)\s*([kmgt]?)b?", re.I)
+_SIZE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*([kmgt]?)b?", re.I)
 
 
 @dataclass(frozen=True)
 class Verdict:
     kind: str        # "data", "code" (a code or text file type) or "other"
     reason: str      # why, for messages; empty for "other"
-    size: int        # bytes (a directory: its files' total)
+    size: int        # bytes (a directory: its files' total, as far as it was walked)
 
 
 def human(n: float) -> str:
@@ -50,7 +50,10 @@ def parse_size(text: str) -> int:
     m = _SIZE.fullmatch(text.strip())
     if not m:
         raise CmfError(f"not a size: {text!r} (use e.g. 500K, 10M, 1G)")
-    return int(float(m.group(1)) * 1024 ** " kmgt".index(m.group(2).lower() or " "))
+    n = int(float(m.group(1)) * 1024 ** " kmgt".index(m.group(2).lower() or " "))
+    if n <= 0:
+        raise CmfError(f"not a size: {text!r} (must be more than 0)")
+    return n
 
 
 def large_file_bytes(repo) -> int:
@@ -93,6 +96,7 @@ def _classify_dir(path: Path, large: int) -> Verdict:
     total, count, inner = 0, 0, None
     for dirpath, dirnames, filenames in os.walk(path):
         dirnames[:] = [d for d in dirnames if d not in (".git", ".dvc")]
+        dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
         for d in dirnames:
             if d.lower().endswith(".zarr"):
                 return Verdict("data", f"holds a Zarr store ({d})", total)
@@ -100,7 +104,10 @@ def _classify_dir(path: Path, large: int) -> Verdict:
             p = Path(dirpath) / name
             if p.is_symlink():
                 continue
-            v = _classify_file(p, large)
+            try:
+                v = _classify_file(p, large)
+            except OSError:          # gone or unreadable mid-walk
+                continue
             total += v.size
             count += 1
             if v.kind == "data" and inner is None:

@@ -88,6 +88,16 @@ class TestClassify(unittest.TestCase):
         os.symlink(big, self.d / "link.h5")
         self.assertEqual(K.classify(self.d / "link.h5").kind, "other")
 
+    def test_symlinked_zarr_dir_inside_a_directory_is_not_followed(self):
+        self.put("code/a.py", 10)
+        (self.d / "proj").mkdir()
+        os.symlink(self.d / "code", self.d / "proj" / "x.zarr")
+        self.assertEqual(K.classify(self.d / "proj").kind, "other")
+
+    def test_zarr_inside_a_directory(self):
+        self.put("proj/run.zarr/.zarray", 10)
+        self.assertEqual(K.classify(self.d / "proj").kind, "data")
+
     def test_threshold_argument(self):
         self.assertEqual(K.classify(self.put("n.txt", 2 * MB), large=MB).kind, "data")
 
@@ -96,8 +106,9 @@ class TestClassify(unittest.TestCase):
         self.assertEqual(K.parse_size("1g"), 1024 * MB)
         self.assertEqual(K.parse_size("500KB"), 500 * 1024)
         self.assertEqual(K.parse_size("123"), 123)
-        with self.assertRaises(CmfError):
-            K.parse_size("lots")
+        for bad in ("lots", "0", "0M", "\uff15M"):
+            with self.assertRaises(CmfError):
+                K.parse_size(bad)
 
     def test_human(self):
         self.assertEqual(K.human(512), "512 B")
