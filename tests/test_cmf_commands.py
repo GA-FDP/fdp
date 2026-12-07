@@ -190,6 +190,29 @@ class TestCliWiring(unittest.TestCase):
                 self.assertIs(args.func.__wrapped__, handlers[verb])
         self.assertIs(parser.parse_args(["token"]).func, C.do_token)
 
+    def test_worktree_verbs(self):
+        parser = cli.build_parser()
+        a = parser.parse_args(["init"])
+        self.assertIs(a.needs_env, False)
+        a = parser.parse_args(["add", "x.h5", "y"])
+        self.assertEqual(a.paths, ["x.h5", "y"])
+        a = parser.parse_args(["status", "--short"])
+        self.assertTrue(a.short)
+        a = parser.parse_args(["commit", "-m", "msg", "-a", "--allow-in-git", "p"])
+        self.assertEqual((a.message, a.all, a.allow_in_git, a.paths), ("msg", True, True, ["p"]))
+        with self.assertRaises(SystemExit):
+            parser.parse_args(["commit"])                      # -m is required
+        self.assertFalse(parser.parse_args(["commit", "-m", "x"]).all)
+
+    @needs_tools
+    def test_status_handler_prints(self):
+        with tempfile.TemporaryDirectory() as td:
+            r = make_repo(Path(td) / "r", files={"a.txt": "a\n"})
+            out = io.StringIO()
+            with redirect_stdout(out):
+                C.do_status(SimpleNamespace(device=None, short=False), cwd=r)
+            self.assertIn("Nothing to commit", out.getvalue())
+
     def test_cmf_spelling_still_works(self):
         parser = cli.build_parser()
         for verb in ("push", "pull", "clone", "share", "shares", "list", "token"):

@@ -23,6 +23,7 @@ from .repo import (SHARE_KEY, VERSION_KEY, config_get, config_set, root,
 from .session import open_session
 from .share import share
 from .upload import upload
+from . import worktree
 
 _ADDR = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[a-z0-9][a-z0-9._-]{0,63}(/[^/\s]+)?$")
 
@@ -222,9 +223,47 @@ def _args_shares(v):
     v.add_argument("--all", action="store_true")
 
 
+def do_init(args, cwd="."):
+    worktree.init(cwd, open_session(args.device))
+
+
+def do_add(args, cwd="."):
+    worktree.add(cwd, args.paths)
+
+
+def do_status(args, cwd="."):
+    print(worktree.render(worktree.status(root(cwd)), short=args.short))
+
+
+def do_commit(args, cwd="."):
+    worktree.commit(cwd, args.message, all_=args.all, paths=args.paths,
+                    allow_in_git=args.allow_in_git)
+
+
+def _args_add(v):
+    v.add_argument("paths", nargs="+", help="Files or directories to track as data")
+
+
+def _args_status(v):
+    v.add_argument("--short", "-s", action="store_true", help="One line per path")
+
+
+def _args_commit(v):
+    v.add_argument("-m", "--message", required=True)
+    v.add_argument("-a", "--all", action="store_true",
+                   help="Also commit modified tracked code (as git commit -a)")
+    v.add_argument("--allow-in-git", action="store_true",
+                   help="Commit files that look like data into git anyway")
+    v.add_argument("paths", nargs="*", help="Commit only these paths")
+
+
 # (name, handler, help, add-arguments). Registered at the top level and,
 # hidden, under `fdp cmf` (the P4 spelling).
 VERBS = [
+    ("init", do_init, "Set up git and data tracking here", None),
+    ("add", do_add, "Track files or directories as data", _args_add),
+    ("status", do_status, "Code and data changes, and what to run next", _args_status),
+    ("commit", do_commit, "git commit, plus your data", _args_commit),
     ("push", do_push, "Upload this repo's data, then git push", None),
     ("pull", do_pull, "git pull (or the share's newest version), then data", _args_pull),
     ("clone", do_clone, "Clone a git URL or a share, with its data", _args_clone),
