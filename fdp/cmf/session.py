@@ -33,7 +33,8 @@ class AuthTokens:
             self._login()
             tok = auth.get_valid_token(self.handle)
         if tok is None:
-            raise CmfError("no valid FDP read token; run `fdp login`")
+            raise CmfError("no valid FDP read token; run `fdp login` "
+                           "(`fdp login --write` to push or share)")
         return tok
 
     def write(self, path: str, interactive=None) -> str:

@@ -109,3 +109,24 @@ class TestClaudeBackend(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestShippedSkills(unittest.TestCase):
+    """fdp's own skills are packaged and registered for discovery."""
+
+    def test_each_skill_parses_and_is_named_for_its_directory(self):
+        from fdp.agent_skills import skills_path
+        dirs = [d for d in skills_path.iterdir() if (d / "SKILL.md").is_file()]
+        self.assertIn("fdp-data-versioning", [d.name for d in dirs])
+        for d in dirs:
+            from fdp.skills import _parse_skill_md
+            meta, body = _parse_skill_md(d / "SKILL.md")
+            self.assertEqual(meta["name"], d.name)
+            self.assertTrue(meta["description"].startswith("Use when"))
+            self.assertTrue(body.strip())
+
+    def test_registered_and_packaged(self):
+        text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
+        self.assertIn('[project.entry-points."toksearch.llm.skills"]', text)
+        self.assertIn('fdp = "fdp.agent_skills:skills_path"', text)
+        self.assertIn('"agent_skills/*/SKILL.md"', text)

@@ -28,7 +28,7 @@ class TestRepo(unittest.TestCase):
         p = Path(self.td.name) / "plain"
         p.mkdir()
         sh(["git", "init", "-q"], p)
-        with self.assertRaisesRegex(CmfError, "dvc init"):
+        with self.assertRaisesRegex(CmfError, "run `fdp init`"):
             R.root(p)
 
     def test_clean_repo_is_not_dirty(self):
