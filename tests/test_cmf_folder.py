@@ -6,11 +6,13 @@ import signal
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from fdp.cmf import CmfError
 from fdp.cmf import folder as F
-from cmf_helpers import jwt, needs_tools
+from cmf_helpers import fake_session, jwt, needs_tools, no_token_in_tree, sh
+from cmf_fake_origin import FakeOrigin
 
 
 def tree(root, files):
@@ -262,6 +264,179 @@ class TestDirObject(unittest.TestCase):
             self.assertEqual(F.dvc_file(name, es), (r / "data.dvc").read_text())
             cached = r / ".dvc" / "cache" / "files" / "md5" / name[:2] / name[2:]
             self.assertEqual(cached.read_bytes(), body)
+
+
+@needs_tools
+class TestPublish(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        base = Path(self.td.name)
+        self.env = unittest.mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(base / "xdg")})
+        self.env.start()
+        self.origin = FakeOrigin(base / "root")
+        self.s = fake_session(self.origin.url)
+        self.d = base / "results"
+        tree(self.d, {"fit.h5": b"fit", "sub/b.txt": b"B", "README.md": b"Fits by hand.\n"})
+        self.out = []
+
+    def tearDown(self):
+        self.env.stop()
+        self.origin.close()
+        self.td.cleanup()
+
+    def _pub(self, **kw):
+        kw.setdefault("title", "HL fits")
+        kw.setdefault("poll", 0)
+        return F.publish(self.s, self.d, kw.pop("name", "hl-fits"), say=self.out.append, **kw)
+
+    def _requests(self):
+        return list(self.origin.path("/users/alice").glob(".requests/*/request.yaml"))
+
+    def test_state_dir_under_xdg_data_home(self):
+        self.assertEqual(F.state_dir("d3d", "x"),
+                         Path(self.td.name) / "xdg" / "fdp" / "shares" / "d3d" / "x")
+
+    def test_publishes_without_copying(self):
+        res = self._pub()
+        self.assertEqual(res["status"], "ok")
+        repo = F.state_dir(self.s.device, "hl-fits")
+        self.assertTrue(str(repo).startswith(self.td.name))
+        self.assertFalse((repo / "data").exists())                    # pointer only
+        cache = repo / ".dvc" / "cache" / "files" / "md5"
+        self.assertEqual([p.suffix for p in cache.rglob("*") if p.is_file()], [".dir"])
+        store = self.origin.path("/cmf/store/files/md5")
+        md5 = hashlib.md5(b"fit").hexdigest()
+        self.assertEqual((store / md5[:2] / md5[2:]).read_bytes(), b"fit")
+        req = self.origin.last_request
+        self.assertEqual(req["schema"], "share-request-2")
+        self.assertEqual((req["title"], req["source"]), ("HL fits", "folder"))
+        self.assertEqual(req["description"], "Fits by hand.\n")
+        self.assertNotIn("upstream", req)
+        self.assertTrue(any("readable by every DIII-D member" in m for m in self.out))
+        self.assertTrue(any("3 files" in m for m in self.out))
+
+    def test_commits_as_the_login_with_readme(self):
+        self._pub()
+        repo = F.state_dir(self.s.device, "hl-fits")
+        author = sh(["git", "log", "-1", "--format=%an <%ae>"], repo).strip()
+        self.assertEqual(author, "alice <alice@users.fdp.invalid>")
+        self.assertIn("# HL fits", (repo / "README.md").read_text())
+        self.assertEqual(sh(["git", "ls-files"], repo).split(),
+                         sorted([".dvc/.gitignore", ".dvc/config", ".dvcignore",
+                                 ".gitignore", "README.md", "data.dvc"]))
+
+    def test_republish_adds_a_commit_and_skips_unchanged(self):
+        self._pub()
+        (self.d / "fit.h5").write_bytes(b"fit2")
+        self.out.clear()
+        self._pub()
+        repo = F.state_dir(self.s.device, "hl-fits")
+        self.assertEqual(sh(["git", "rev-list", "--count", "HEAD"], repo).strip(), "2")
+        self.assertTrue(any("2 of 4 objects" in m for m in self.out))   # new fit.h5 + new .dir
+
+    def test_unchanged_does_nothing(self):
+        self._pub()
+        self.out.clear()
+        self.assertIsNone(self._pub())
+        self.assertTrue(any("unchanged" in m for m in self.out))
+
+    def test_description_flag_beats_readme_and_none_refuses(self):
+        self._pub(description="Given.")
+        self.assertEqual(self.origin.last_request["description"], "Given.")
+        (self.d / "README.md").unlink()
+        with self.assertRaisesRegex(CmfError, "--description"):
+            self._pub(name="other")
+
+    def test_title_required(self):
+        with self.assertRaisesRegex(CmfError, "title"):
+            self._pub(title="")
+
+    def test_bad_name_refused_before_any_state(self):
+        with self.assertRaisesRegex(CmfError, "NAME"):
+            self._pub(name="../evil")
+        self.assertFalse((Path(self.td.name) / "xdg").exists())
+
+    def test_folder_changed_before_upload_refuses(self):
+        # open_entry re-checks each file at upload time
+        real = F.upload
+
+        def touch_then_upload(*a, **k):
+            (self.d / "fit.h5").write_bytes(b"changed!")
+            return real(*a, **k)
+        with unittest.mock.patch.object(F, "upload", touch_then_upload):
+            with self.assertRaisesRegex(CmfError, "fit.h5 changed since it was hashed"):
+                self._pub()
+        self.assertFalse(self._requests())
+
+    def test_folder_changed_during_upload_refuses(self):
+        # the changed() check after the upload is the second line
+        real = F.upload
+
+        def upload_then_touch(*a, **k):
+            n = real(*a, **k)
+            (self.d / "fit.h5").write_bytes(b"changed!")
+            return n
+        with unittest.mock.patch.object(F, "upload", upload_then_touch):
+            with self.assertRaisesRegex(CmfError, "changed while"):
+                self._pub()
+        self.assertFalse(self._requests())
+        # the commit was undone, so the next run publishes instead of "nothing to do"
+        self.assertEqual(self._pub()["status"], "ok")
+
+    def test_file_swapped_for_symlink_is_never_read(self):
+        secret = Path(self.td.name) / "secret"
+        secret.write_bytes(b"not for sharing")
+        real = F.upload
+
+        def swap_then_upload(*a, **k):
+            (self.d / "fit.h5").unlink()
+            (self.d / "fit.h5").symlink_to(secret)
+            return real(*a, **k)
+        with unittest.mock.patch.object(F, "upload", swap_then_upload):
+            with self.assertRaisesRegex(CmfError, "fit.h5 changed since it was hashed"):
+                self._pub()
+        md5 = hashlib.md5(b"not for sharing").hexdigest()
+        self.assertFalse(self.origin.path(f"/cmf/store/files/md5/{md5[:2]}/{md5[2:]}").exists())
+        for p in self.origin.root.rglob("*"):
+            if p.is_file():
+                self.assertNotIn(b"not for sharing", p.read_bytes(), p)
+        self.assertFalse(self._requests())
+
+    def test_upload_failure_undoes_the_commit(self):
+        real = F.upload
+        calls = []
+
+        def boom_once(*a, **k):
+            calls.append(1)
+            if len(calls) == 1:
+                raise CmfError("boom")
+            return real(*a, **k)
+        with unittest.mock.patch.object(F, "upload", boom_once):
+            with self.assertRaisesRegex(CmfError, "boom"):
+                self._pub()
+            repo = F.state_dir(self.s.device, "hl-fits")
+            no_head = subprocess.run(["git", "rev-parse", "-q", "--verify", "HEAD"], cwd=repo,
+                                     capture_output=True)
+            self.assertNotEqual(no_head.returncode, 0)        # the first commit is gone
+            res = self._pub()
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(sh(["git", "rev-list", "--count", "HEAD"], repo).strip(), "1")
+
+    def test_upload_failure_on_republish_resets_to_the_previous_commit(self):
+        self._pub()
+        repo = F.state_dir(self.s.device, "hl-fits")
+        first = sh(["git", "rev-parse", "HEAD"], repo).strip()
+        (self.d / "fit.h5").write_bytes(b"fit2")
+        with unittest.mock.patch.object(F, "upload", side_effect=CmfError("boom")):
+            with self.assertRaisesRegex(CmfError, "boom"):
+                self._pub()
+        self.assertEqual(sh(["git", "rev-parse", "HEAD"], repo).strip(), first)
+        self.assertEqual(self._pub()["status"], "ok")
+        self.assertEqual(sh(["git", "rev-list", "--count", "HEAD"], repo).strip(), "2")
+
+    def test_no_token_lands_in_the_hidden_repo(self):
+        self._pub()
+        self.assertEqual(no_token_in_tree(F.state_dir(self.s.device, "hl-fits")), [])
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ pointer (data.dvc), so no copy of the folder is made."""
 from __future__ import annotations
 
 import errno
+import functools
 import hashlib
 import json
 import os
@@ -12,8 +13,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import CmfError
-from .repo import JWT_B
-from .share import _safe_relpath
+from .objects import Obj
+from .remote import ensure_read_remote
+from .repo import JWT_B, config_get, head, run
+from .share import NAME_RE, _safe_relpath, check_meta, pending_key, share
+from .upload import upload
 
 MAX_FILES = 1_000_000          # cmfshare's object limit per share
 _CHUNK = 1 << 20
@@ -186,3 +190,102 @@ def open_entry(e: Entry) -> int:
         os.close(fd)
         raise CmfError(msg)
     return fd
+
+
+def state_dir(device: str, name: str) -> Path:
+    """The hidden pointer-only repo for the folder share <name> on device."""
+    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(base) / "fdp" / "shares" / device / name
+
+
+def description_for(src: Path, given) -> str:
+    if given:
+        return given
+    for n in ("README.md", "README.txt"):
+        p = Path(src) / n
+        if p.is_file() and not p.is_symlink():
+            return p.read_text(encoding="utf-8", errors="replace")
+    raise CmfError("pass --description, or put a README.md in the folder: a share with "
+                   "no description cannot be judged when it is proposed as a dataset")
+
+
+def _size(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+
+
+def _hidden_repo(session, name: str) -> Path:
+    repo = state_dir(session.device, name)
+    if not (repo / ".git").is_dir():
+        repo.mkdir(parents=True, exist_ok=True)
+        run(["git", "init", "-q"], repo)
+        run(["dvc", "init", "-q"], repo)
+        (repo / ".gitignore").write_text("/data\n")
+    ensure_read_remote(repo, session)
+    return repo
+
+
+def _has_head(repo) -> bool:
+    return run(["git", "rev-parse", "-q", "--verify", "HEAD"], repo, check=False).returncode == 0
+
+
+def _undo_commit(repo) -> None:
+    """Drop the commit just made, keeping its changes staged, so the next run
+    commits again instead of finding nothing new."""
+    if run(["git", "rev-parse", "-q", "--verify", "HEAD~1"], repo, check=False).returncode == 0:
+        run(["git", "reset", "-q", "--soft", "HEAD~1"], repo)
+    else:
+        run(["git", "update-ref", "-d", "HEAD"], repo)
+
+
+def publish(session, src, name, *, title, description=None, tag=None,
+            wait=True, say=print, poll=30.0):
+    """Share the folder src as <login>/<name>. Returns RESULT.yaml as a
+    dict; None if nothing changed since the last publish or not waiting."""
+    src = Path(src)
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+        raise CmfError("pass a NAME: lower-case letters, digits, '.', '_', '-'")
+    if not title:
+        raise CmfError("pass --title: a folder share needs a title")
+    meta = check_meta({"title": title, "description": description_for(src, description),
+                       "tag": tag, "source": "folder"})
+    entries = walk(src)
+    say(f"{len(entries)} files, {_size(sum(e.size for e in entries))}, from {src}. "
+        "A share is permanent and readable by every DIII-D member.")
+    login = session.login()
+    repo = _hidden_repo(session, name)
+    body, dir_md5 = dir_object(entries)
+    cache = Path(run(["dvc", "cache", "dir"], repo).stdout.strip())
+    dir_local = cache / "files" / "md5" / dir_md5[:2] / dir_md5[2:]
+    if not dir_local.is_file():
+        dir_local.parent.mkdir(parents=True, exist_ok=True)
+        dir_local.write_bytes(body)
+    (repo / "data.dvc").write_text(dvc_file(dir_md5, entries))
+    (repo / "README.md").write_text(f"# {meta['title']}\n\n{meta['description'].rstrip()}\n")
+    run(["git", "add", "-A"], repo)
+    nothing_new = _has_head(repo) and run(["git", "diff", "--cached", "--quiet"], repo,
+                                          check=False).returncode == 0
+    if nothing_new:
+        if config_get(repo, pending_key(name, head(repo))) is None:
+            say(f"{name} is unchanged since the last publish; nothing to do.")
+            return None
+    else:
+        run(["git", "-c", f"user.name={login}", "-c", f"user.email={login}@users.fdp.invalid",
+             "commit", "-q", "-m", f"publish: {meta['title']}"], repo)
+        try:
+            objs = list({e.md5: Obj(e.md5, e.path, opener=functools.partial(open_entry, e))
+                         for e in entries}.values())
+            objs.append(Obj(dir_md5, dir_local))
+            upload(session, objs, read_token=session.read_token(),
+                   store_token=session.store_token(), say=say)
+            moved = changed(entries)
+            if moved:
+                raise CmfError(f"{src} changed while it was being published ("
+                               + _listed(moved) + "); run it again")
+        except BaseException:
+            _undo_commit(repo)
+            raise
+    return share(session, repo, name, meta=meta, uploaded=True, allow_dirty=True,
+                 wait=wait, say=say, poll=poll)
