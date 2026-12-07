@@ -5,11 +5,12 @@ import json
 import os
 import re
 import shlex
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import CmfError
-from .classify import classify, human, large_file_bytes
+from .classify import SNIFF, classify, classify_content, human, large_file_bytes
 from .remote import ensure_read_remote
 from .repo import (SHARE_KEY, VERSION_KEY, _is_tracking_file, _porcelain, config_get,
                    jwt_in_diff, root, run, upstream)
@@ -62,6 +63,10 @@ def add(cwd, paths, say=print) -> None:
     large = large_file_bytes(repo)
     for p in paths:
         rel = _repo_rel(repo, cwd, p)
+        _, out = _owning_dvc_file(repo, rel)
+        if out is not None and out != rel:
+            say(f"{rel} is inside the data directory {out}; recording {out} again.")
+            rel = out
         full = repo / rel
         if not os.path.lexists(full):
             raise CmfError(f"{p}: no such file or directory")
@@ -134,9 +139,11 @@ def status(repo) -> Status:
         ahead = int(c.stdout) if c.returncode == 0 else None
     st = Status(branch=branch, upstream=up, ahead=ahead)
     dvc = _data_status(repo)
-    st.data_changed = sorted(dvc.get("modified") or [])
-    st.data_missing = sorted(dvc.get("deleted") or [])
+    st.data_changed = sorted(p.rstrip("/") for p in dvc.get("modified") or [])
+    st.data_missing = sorted(p.rstrip("/") for p in dvc.get("deleted") or [])
     for xy, path, _ in _porcelain(repo):
+        if path.startswith(".dvc/") or path == ".dvcignore":
+            continue                  # dvc init's own files
         if _is_tracking_file(path):
             (st.data_removed if "D" in xy else st.data_recorded).append(_output_of(path))
         elif xy == "??":
@@ -216,19 +223,41 @@ _GIT = ["git", "--literal-pathspecs"]
 _CHANGED = ["--name-only", "--no-renames", "--diff-filter=AM", "-z"]   # a rename counts as added
 
 
-def _going_into_git(repo, all_, pathspec) -> "list[str]":
-    """Files this git commit would take content from, bar DVC's bookkeeping."""
+def _going_into_git(repo, all_, pathspec) -> "list[tuple[str, str]]":
+    """(file, where its content comes from: "index" or "worktree") for each file
+    this git commit would take, bar DVC's bookkeeping."""
+    where = {}
     if pathspec:                          # git commit --only: worktree content of these paths
         has_head = run(_GIT + ["rev-parse", "-q", "--verify", "HEAD"], repo,
                        check=False).returncode == 0
         cmd = (["diff", "HEAD", *_CHANGED] if has_head else ["ls-files", "-z"])
-        names = set(_z(run(_GIT + cmd + ["--", *pathspec], repo).stdout))
+        where = {n: "worktree" for n in _z(run(_GIT + cmd + ["--", *pathspec], repo).stdout)}
     else:
-        names = set(_z(run(_GIT + ["diff", "--cached", *_CHANGED], repo).stdout))
-        if all_:
-            names |= set(_z(run(_GIT + ["diff", *_CHANGED], repo).stdout))
-    return sorted(n for n in names if (repo / n).is_file() and not _is_tracking_file(n)
-                  and not n.endswith(".gitignore"))
+        where = {n: "index" for n in _z(run(_GIT + ["diff", "--cached", *_CHANGED], repo).stdout)}
+        if all_:                          # -a stages the worktree copy over the index one
+            where.update((n, "worktree") for n in _z(run(_GIT + ["diff", *_CHANGED], repo).stdout))
+    return sorted((n, w) for n, w in where.items()
+                  if (w == "index" or (repo / n).is_file())
+                  and not _is_tracking_file(n) and not n.endswith(".gitignore"))
+
+
+def _index_verdict(repo, name, large):
+    """classify the staged copy of name (what git will commit), not the file on disk."""
+    entry = run(_GIT + ["ls-files", "-s", "-z", "--", name], repo).stdout.split("\0")[0]
+    if not entry or entry.startswith(("120000", "160000")):   # symlink, submodule
+        return None
+    sha = entry.split()[1]
+    size = int(run(["git", "cat-file", "-s", sha], repo).stdout)
+
+    def head():
+        proc = subprocess.Popen(["git", "cat-file", "blob", sha], cwd=repo,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        try:
+            return proc.stdout.read(SNIFF)
+        finally:
+            proc.kill()
+            proc.wait()
+    return classify_content(name, size, head, large)
 
 
 def _owning_dvc_file(repo, rel):
@@ -268,9 +297,10 @@ def commit(cwd, message, *, all_=False, paths=(), allow_in_git=False, say=print)
         pathspec = list(dict.fromkeys(pathspec))
         changed = [c for c in changed if c in outs]
     offenders = []
-    for name in _going_into_git(repo, all_, pathspec):
-        v = classify(repo / name, large)
-        if v.kind == "data":
+    for name, where in _going_into_git(repo, all_, pathspec):
+        v = (_index_verdict(repo, name, large) if where == "index"
+             else classify(repo / name, large))
+        if v is not None and v.kind == "data":
             offenders.append(f"{name} ({v.reason})")
     if offenders and not allow_in_git:
         first = offenders[0].split(" (")[0]

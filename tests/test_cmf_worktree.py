@@ -127,6 +127,13 @@ class TestAdd(unittest.TestCase):
             with self.assertRaisesRegex(CmfError, "bookkeeping"):
                 self.add(p)
 
+    def test_file_inside_a_data_directory_records_the_directory(self):
+        r = make_repo(Path(self.td.name) / "dd", files={"a.txt": "a\n"}, dirs={"data": {"x": "x\n"}})
+        (r / "data" / "c.bin").write_bytes(b"c")
+        W.add(r, ["data/c.bin"], say=self.said.append)
+        self.assertIn("data.dvc", sh(["git", "diff", "--cached", "--name-only"], r).split())
+        self.assertTrue(any("inside the data directory data" in m for m in self.said))
+
     def test_failed_dvc_add_puts_the_file_back_in_git(self):
         (self.r / "keep.txt").write_text("k\n")
         sh(["git", "add", "keep.txt"], self.r)
@@ -248,6 +255,13 @@ class TestStatus(unittest.TestCase):
         with mock.patch.dict("os.environ", {"PATH": "/nonexistent"}):
             with self.assertRaisesRegex(CmfError, "not installed or not on PATH"):
                 W.status(self.r)
+
+    def test_dvc_init_files_are_not_code(self):
+        d = self.t / "fresh2"
+        d.mkdir()
+        W.init(d, SESSION, say=quiet)
+        st = W.status(d)
+        self.assertEqual((st.code_staged, st.code_modified, st.code_untracked), ([], [], []))
 
     def test_short(self):
         (self.r / "a.txt").write_text("changed\n")
@@ -374,6 +388,21 @@ class TestCommit(unittest.TestCase):
         (self.r / "a.txt").write_text("changed\n")
         self.commit(paths=["a.txt"])
         self.assertEqual(self.committed(), ["a.txt.dvc"])
+
+    def test_data_guard_checks_the_staged_copy(self):
+        big = b"\0" * (2 * 1024 * 1024)
+        (self.r / "gone.bin").write_bytes(big)
+        sh(["git", "add", "gone.bin"], self.r)
+        (self.r / "gone.bin").unlink()                 # deleted on disk, still staged
+        with self.assertRaisesRegex(CmfError, "gone.bin"):
+            self.commit()
+        sh(["git", "rm", "-q", "--cached", "gone.bin"], self.r)
+        (self.r / "swap.bin").write_bytes(big)
+        sh(["git", "add", "swap.bin"], self.r)
+        (self.r / "swap.bin").write_text("small now\n")   # overwritten on disk, big staged
+        with self.assertRaisesRegex(CmfError, "swap.bin"):
+            self.commit()
+        self.assertEqual(sh(["git", "rev-parse", "HEAD"], self.r), self.head)
 
     def test_token_guard(self):
         (self.r / "notes.md").write_text(f"{READ}\n")

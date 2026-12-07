@@ -66,17 +66,18 @@ def large_file_bytes(repo) -> int:
         raise CmfError(f"git config fdp.largeFile: {exc}") from None
 
 
-def _binary(path: Path) -> bool:
+def _head(path: Path) -> bytes:
     try:
         with open(path, "rb") as f:
-            return b"\0" in f.read(SNIFF)
+            return f.read(SNIFF)
     except OSError:
-        return False
+        return b""
 
 
-def _classify_file(path: Path, large: int) -> Verdict:
-    size = path.lstat().st_size
-    ext = path.suffix.lower()
+def classify_content(name: str, size: int, head, large: int = DEFAULT_LARGE) -> Verdict:
+    """The verdict for a file called name of size bytes; head() returns its
+    first SNIFF bytes and is called only when the binary test is needed."""
+    ext = Path(name).suffix.lower()
     if size >= large:
         return Verdict("data", human(size), size)
     if ext in DATA_EXTS and size >= SMALL_DATA:
@@ -85,9 +86,13 @@ def _classify_file(path: Path, large: int) -> Verdict:
         return Verdict("data", f"{ext} table, {human(size)}", size)
     if ext in CODE_EXTS:
         return Verdict("code", f"{ext} file", size)
-    if size >= BINARY_MIN and _binary(path):
+    if size >= BINARY_MIN and b"\0" in head():
         return Verdict("data", f"binary, {human(size)}", size)
     return Verdict("other", "", size)
+
+
+def _classify_file(path: Path, large: int) -> Verdict:
+    return classify_content(path.name, path.lstat().st_size, lambda: _head(path), large)
 
 
 def _classify_dir(path: Path, large: int) -> Verdict:
