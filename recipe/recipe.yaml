@@ -34,6 +34,10 @@ requirements:
     # snapshot through toksearch.sql.snapshot (resolve, verify_files),
     # and an older toksearch refuses the fdp-snapshot/2 files this writes.
     - toksearch >=2.19.0
+    # `fdp cmf` reads the CMF store through DVC's WebDAV remote
+    # (bearer_token_command: no token in repo config). Pulls in dvc 3.x.
+    - dvc-webdav >=3.0.1
+    - pyyaml
     # DELIBERATE AND LOAD-BEARING -- do not remove as an unused dependency.
     #
     # graphviz ships `bin/fdp` (a symlink to `dot`, dispatching on argv[0])

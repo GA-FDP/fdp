@@ -9,6 +9,28 @@ disable that (e.g. in batch jobs). `fdp logout` deletes the cached token.
 `fdp env` never launches the flow. Resolution order: `-t/--bearer-token`,
 then `$BEARER_TOKEN`, then the managed cache, then the legacy `~/.fdp/token`.
 
+## Versioning and sharing data
+
+In a git + DVC repo (a `cmf init` repo works too):
+
+```bash
+fdp push              # upload the data, then git push
+fdp pull              # git pull, then the data
+fdp clone <git-url | login/name[/version]> [dir]
+fdp share [name]      # publish this commit, permanently, to DIII-D
+fdp shares [login] [--all]
+```
+
+`push` and `share` write, so they need the write tokens from `fdp login
+--write`. Data goes to the device's append-only CMF store (d3d:
+`/fdp-d3d/cmf/store`). Everything there, and every share, is readable by all
+DIII-D members, and a share is permanent. A share carries the commit's full
+git history. A share usually takes a few minutes to go through; `share` can
+be interrupted and run again. The git remote can be anywhere,
+GitHub included. No token is ever written into your repo: `.dvc/config.local`
+gets a DVC remote named `fdp` that asks `fdp token` for one when DVC needs
+it, so plain `dvc pull -r fdp` works too.
+
 ## Devices
 
 `fdp` discovers devices (tokamaks) from installed packages: `toksearch_d3d`
