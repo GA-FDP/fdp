@@ -16,7 +16,7 @@ from urllib.parse import urlsplit, urlunsplit
 import yaml
 
 from . import CmfError
-from .http import put_file, request
+from .http import head_info, put_file, request
 from .objects import head_objects
 from .repo import (JWT_B, config_get, config_set, config_unset, edited_code, git_env,
                    head, run, tracked_dirty)
@@ -318,8 +318,21 @@ def _submit(session, repo, name, commit, paths, login, meta=None, rid=None,
     rid = rid or str(uuid.uuid4())
     key = pending_key(name, commit)
     base = f"{session.users_url}/{login}/.requests/{rid}"
-    if bundle and _exists(base + "/repo.bundle", session.read_token()):
-        sha, size = bundle["sha256"], bundle["size"]           # it arrived last time
+    reuse = False
+    if bundle:
+        status, length = head_info(base + "/repo.bundle", session.read_token())
+        if status == 200 and length == bundle.get("size"):
+            reuse = True                                       # it arrived last time
+        elif status == 200:
+            # Partly sent (or of unknown length): create-only blocks replacing
+            # it, and that request dir never gets a request.yaml, so cmfshare
+            # ignores it. Start over under a new request id.
+            rid = str(uuid.uuid4())
+            base = f"{session.users_url}/{login}/.requests/{rid}"
+        elif status != 404:
+            raise CmfError(f"checking repo.bundle: HTTP {status}")
+    if reuse:
+        sha, size = bundle["sha256"], bundle["size"]
     else:
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "repo.bundle"
@@ -388,7 +401,14 @@ def share(session, repo, name=None, paths=(), *, meta=None, uploaded=False, wait
     sent, bundle = True, None
     if rid is not None:
         rid, pending_meta, sent, bundle = _read_pending(rid)
-        if pending_meta != meta:
+        if (pending_meta != meta and not sent and rid is not None and not _exists(
+                f"{session.users_url}/{login}/.requests/{rid}/request.yaml", read_token)):
+            # Nothing reached cmfshare, so the old metadata binds nothing.
+            say("Note: an earlier request for this commit never reached the origin; "
+                "sending a new one.")
+            config_unset(repo, pending_key(name, commit))
+            rid, sent, bundle = None, True, None
+        elif pending_meta != meta:
             raise CmfError(
                 f"a share of {name} with different metadata is still pending for "
                 f"{commit[:12]} (request {rid}); run `fdp share {name}` with the same "
@@ -416,7 +436,8 @@ def share(session, repo, name=None, paths=(), *, meta=None, uploaded=False, wait
             say(f"A share of {commit[:12]} as {name} is already pending; checking it.")
         else:
             say(f"The share request for {commit[:12]} did not arrive; sending it again.")
-            _submit(session, repo, name, commit, paths, login, meta, rid=rid, bundle=bundle)
+            rid = _submit(session, repo, name, commit, paths, login, meta, rid=rid,
+                          bundle=bundle)
     else:
         say(f"A share of {commit[:12]} as {name} is already pending; checking it.")
     while True:

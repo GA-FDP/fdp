@@ -181,6 +181,69 @@ class TestShare(unittest.TestCase):
         self.assertEqual(self._request_dirs(), [rid])
         self.assertEqual(len(self._versions()), 1)
 
+    def _fail_request_put(self):
+        real = SH.request
+
+        def lost(method, url, *a, **k):
+            if method == "PUT" and url.endswith("/request.yaml"):
+                return 500, b""
+            return real(method, url, *a, **k)
+        return mock.patch.object(SH, "request", lost)
+
+    def test_short_bundle_is_not_reused(self):
+        with self._fail_request_put():
+            with self.assertRaises(CmfError):
+                self._share()
+        (old,) = self._request_dirs()
+        b = self.origin.path(f"/users/alice/.requests/{old}/repo.bundle")
+        full = b.stat().st_size
+        b.write_bytes(b.read_bytes()[:10])                  # a partly sent bundle
+        self.assertEqual(self._share()["status"], "ok")
+        dirs = self._request_dirs()
+        self.assertEqual(len(dirs), 2)                      # a NEW request id
+        (new,) = [d for d in dirs if d != old]
+        self.assertEqual(self.origin.last_request["bundle"]["size"], full)
+        self.assertEqual(self.origin.path(f"/users/alice/.requests/{new}/repo.bundle")
+                         .stat().st_size, full)
+        self.assertFalse(self.origin.path(f"/users/alice/.requests/{old}/request.yaml").exists())
+        self.assertEqual(len(self._versions()), 1)
+        self.assertIsNone(config_get(self.r, SH.pending_key("hl-transitions", self._head())))
+
+    def test_bundle_of_unknown_length_is_not_reused(self):
+        with self._fail_request_put():
+            with self.assertRaises(CmfError):
+                self._share()
+        (old,) = self._request_dirs()
+        real = SH.head_info
+
+        def no_length(url, token):
+            status, _ = real(url, token)
+            return status, None
+        with mock.patch.object(SH, "head_info", no_length):
+            self.assertEqual(self._share()["status"], "ok")
+        self.assertEqual(len(self._request_dirs()), 2)
+        self.assertEqual(len(self._versions()), 1)
+
+    def test_changed_metadata_after_a_request_that_never_arrived(self):
+        with self._fail_request_put():
+            with self.assertRaises(CmfError):
+                self._share(meta={"title": "A"})
+        self.out.clear()
+        self.assertEqual(self._share(meta={"title": "B"})["status"], "ok")
+        self.assertTrue(any("never reached the origin; sending a new one" in m
+                            for m in self.out), self.out)
+        self.assertEqual(self.origin.last_request["title"], "B")
+        self.assertEqual(len(self._versions()), 1)
+
+    def test_changed_metadata_after_a_lost_reply_is_refused(self):
+        self.origin.lose_request_reply = True
+        with self.assertRaises(CmfError):
+            self._share(meta={"title": "A"})
+        with self.assertRaisesRegex(CmfError, "different metadata"):
+            self._share(meta={"title": "B"})
+        self.assertEqual(self._share(meta={"title": "A"})["status"], "ok")
+        self.assertEqual(len(self._versions()), 1)
+
     def test_jwt_in_metadata_is_refused_without_echoing_it(self):
         tok = jwt(sub="x")
         for key in ("title", "description"):

@@ -142,7 +142,11 @@ class FakeOrigin:
                 if rel is None:
                     return
                 p = origin.path(rel)
-                self._send(200 if p.exists() else 404)
+                if not p.is_file():
+                    return self._send(200 if p.exists() else 404)
+                self.send_response(200)                    # a file's real length
+                self.send_header("Content-Length", str(p.stat().st_size))
+                self.end_headers()
 
             def do_GET(self):
                 rel = self._gate("read")

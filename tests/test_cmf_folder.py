@@ -605,6 +605,21 @@ class TestPublish(unittest.TestCase):
                 "GIT_CONFIG_KEY_0": "commit.gpgsign", "GIT_CONFIG_VALUE_0": "true"}):
             self.assertEqual(self._pub()["status"], "ok")
 
+    def test_author_and_committer_env_do_not_leak(self):
+        with unittest.mock.patch.dict(os.environ, {
+                "GIT_AUTHOR_NAME": "Real Person", "GIT_AUTHOR_EMAIL": "real@person.example",
+                "GIT_AUTHOR_DATE": "2001-01-01T00:00:00Z",
+                "GIT_COMMITTER_NAME": "Real Person",
+                "GIT_COMMITTER_EMAIL": "real@person.example",
+                "GIT_COMMITTER_DATE": "2001-01-01T00:00:00Z"}):
+            self.assertEqual(self._pub()["status"], "ok")
+        repo = F.state_dir(self.s.device, "hl-fits")
+        who = sh(["git", "log", "-1", "--format=%an <%ae>|%cn <%ce>|%ad"], repo).strip()
+        self.assertEqual(who.split("|")[:2], ["alice <alice@users.fdp.invalid>"] * 2)
+        self.assertNotIn("2001", who)
+        bundle = next(self.origin.path("/users/alice/hl-fits").glob("*/repo.bundle"))
+        self.assertNotIn(b"real@person.example", bundle.read_bytes())
+
     def test_inherited_git_dir_is_left_alone(self):
         other = Path(self.td.name) / "other"
         other.mkdir()

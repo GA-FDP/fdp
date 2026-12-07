@@ -38,11 +38,13 @@ def is_hidden(cwd) -> bool:
 def git_env(cwd):
     """None (inherit everything) for a user's repo. For a hidden folder-share
     repo, os.environ without the user's git setup: no GIT_DIR and friends, no
-    GIT_CONFIG*, no global or system config."""
+    GIT_CONFIG*, no global or system config, and no GIT_AUTHOR_*/GIT_COMMITTER_*
+    (they beat -c user.name and would put a real identity in the bundle)."""
     if not is_hidden(cwd):
         return None
     env = {k: v for k, v in os.environ.items()
-           if k not in _GIT_DROP and not k.startswith("GIT_CONFIG")}
+           if k not in _GIT_DROP
+           and not k.startswith(("GIT_CONFIG", "GIT_AUTHOR_", "GIT_COMMITTER_"))}
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     return env
 
