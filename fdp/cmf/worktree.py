@@ -10,7 +10,8 @@ from pathlib import Path
 from . import CmfError
 from .classify import classify, human, large_file_bytes
 from .remote import ensure_read_remote
-from .repo import SHARE_KEY, VERSION_KEY, _is_tracking_file, _porcelain, config_get, root, run, upstream
+from .repo import (SHARE_KEY, VERSION_KEY, _is_tracking_file, _porcelain, config_get,
+                   jwt_in_diff, root, run, upstream)
 from .session import hide_tokens
 
 
@@ -186,3 +187,70 @@ def render(st: Status, short: bool = False) -> str:
         out.append(f"Cloned from share {st.share}")
     out += [f"Share pending: {n} (fdp share {n} checks it)" for n in st.pending]
     return "\n".join(out)
+
+
+def _z(out: str) -> "list[str]":
+    return [p for p in out.split("\0") if p]
+
+
+def _going_into_git(repo, all_, pathspec) -> "list[str]":
+    """Files this git commit would take content from, bar DVC's bookkeeping."""
+    if pathspec:
+        names = {p for p in pathspec if (repo / p).is_file()}
+    else:
+        names = set(_z(run(["git", "--literal-pathspecs", "diff", "--cached", "--name-only",
+                            "--diff-filter=AM", "-z"], repo).stdout))
+        if all_:
+            names |= set(_z(run(["git", "--literal-pathspecs", "diff", "--name-only",
+                                 "--diff-filter=AM", "-z"], repo).stdout))
+    return sorted(n for n in names if not _is_tracking_file(n) and not n.endswith(".gitignore"))
+
+
+def commit(cwd, message, *, all_=False, paths=(), allow_in_git=False, say=print) -> None:
+    """git commit, plus your data: changed tracked data is re-recorded and
+    staged first. Never -a unless asked."""
+    repo = root(cwd)
+    large = large_file_bytes(repo)
+    changed = sorted(_data_status(repo).get("modified") or [])
+    pathspec = []
+    if paths:
+        rels = [_repo_rel(repo, cwd, p) for p in paths]
+        for rel in rels:
+            if (repo / f"{rel}.dvc").exists():
+                pathspec.append(f"{rel}.dvc")
+            elif rel in changed:
+                pathspec.append("dvc.lock")
+            else:
+                pathspec.append(rel)
+        changed = [c for c in changed if c in rels]
+    offenders = []
+    for name in _going_into_git(repo, all_, pathspec):
+        v = classify(repo / name, large)
+        if v.kind == "data":
+            offenders.append(f"{name} ({v.reason})")
+    if offenders and not allow_in_git:
+        first = offenders[0].split(" (")[0]
+        raise CmfError(", ".join(offenders) + " would go into git history, and into every "
+                       "share of this repo, permanently. Track it as data with "
+                       f"`fdp add {first}`, or put it in git anyway with --allow-in-git.")
+    hits = jwt_in_diff(repo, worktree=all_ or bool(pathspec))
+    if hits:
+        raise CmfError("JWT-shaped strings (tokens?) in " + ", ".join(hits)
+                       + "; remove them before committing")
+    if changed:
+        run(["dvc", "commit", "-f", "-q", *changed], repo)
+        say("data: re-recorded " + ", ".join(changed))
+    tracking = sorted({p for xy, p, _ in _porcelain(repo)
+                       if _is_tracking_file(p) and (xy[1] != " " or xy == "??")})
+    if pathspec:
+        tracking = [t for t in tracking if t in pathspec]
+    if tracking:
+        run(["git", "--literal-pathspecs", "add", "--", *tracking], repo)
+    args = ["git", "--literal-pathspecs", "commit", "-m", message] + (["-a"] if all_ else [])
+    if pathspec:
+        args += ["--", *pathspec]
+    r = run(args, repo, check=False)
+    text = (r.stdout + r.stderr).strip()
+    if r.returncode:
+        raise CmfError(hide_tokens(text) or "`git commit` failed")
+    say(text)

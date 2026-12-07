@@ -232,5 +232,88 @@ class TestStatus(unittest.TestCase):
         W.render(st)                       # must not raise
 
 
+@needs_tools
+class TestCommit(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.r = make_repo(Path(self.td.name) / "r", files={"a.txt": "a\n"})
+        self.head = sh(["git", "rev-parse", "HEAD"], self.r)
+
+    def commit(self, msg="m", **kw):
+        W.commit(self.r, msg, say=quiet, **kw)
+
+    def committed(self):
+        return sh(["git", "show", "--name-only", "--format=", "HEAD"], self.r).split()
+
+    def test_changed_data_is_recorded_and_committed(self):
+        (self.r / "a.txt").write_text("changed\n")
+        self.commit()
+        self.assertEqual(self.committed(), ["a.txt.dvc"])
+        self.assertEqual(W.status(self.r).data_changed, [])
+
+    def test_added_data_and_staged_code(self):
+        (self.r / "fit.h5").write_bytes(b"x" * 10)
+        W.add(self.r, ["fit.h5"], say=quiet)
+        (self.r / "run.py").write_text("print(1)\n")
+        sh(["git", "add", "run.py"], self.r)
+        self.commit()
+        self.assertEqual(sorted(self.committed()), [".gitignore", "fit.h5.dvc", "run.py"])
+
+    def test_not_all_modified_files_by_default(self):
+        (self.r / "run.py").write_text("v1\n")
+        sh(["git", "add", "run.py"], self.r)
+        sh(["git", "commit", "-q", "-m", "c"], self.r)
+        (self.r / "run.py").write_text("v2\n")
+        (self.r / "a.txt").write_text("changed\n")
+        self.commit()
+        self.assertEqual(self.committed(), ["a.txt.dvc"])
+        self.assertIn("run.py", W.status(self.r).code_modified)
+        (self.r / "a.txt").write_text("again\n")
+        self.commit(all_=True)
+        self.assertEqual(sorted(self.committed()), ["a.txt.dvc", "run.py"])
+
+    def test_paths_limit_the_commit(self):
+        (self.r / "b.txt").write_text("b\n")
+        W.add(self.r, ["b.txt"], say=quiet)
+        sh(["git", "commit", "-q", "-m", "b"], self.r)
+        (self.r / "a.txt").write_text("changed\n")
+        (self.r / "b.txt").write_text("changed\n")
+        self.commit(paths=["a.txt"])
+        self.assertEqual(self.committed(), ["a.txt.dvc"])
+        self.assertEqual(W.status(self.r).data_changed, ["b.txt"])
+
+    def test_data_guard_refuses_and_allow_in_git(self):
+        (self.r / "scan.h5").write_bytes(b"x" * 200_000)
+        sh(["git", "add", "scan.h5"], self.r)
+        with self.assertRaisesRegex(CmfError, r"scan\.h5 \(\.h5 file.*fdp add scan\.h5.*--allow-in-git"):
+            self.commit()
+        self.assertEqual(sh(["git", "rev-parse", "HEAD"], self.r), self.head)
+        self.commit(allow_in_git=True)
+        self.assertEqual(self.committed(), ["scan.h5"])
+
+    def test_data_guard_sees_what_a_would_take(self):
+        (self.r / "blob.bin").write_bytes(b"\0" * 10)
+        sh(["git", "add", "blob.bin"], self.r)
+        sh(["git", "commit", "-q", "-m", "small"], self.r)
+        (self.r / "blob.bin").write_bytes(b"\0" * 2_000_000)
+        with self.assertRaisesRegex(CmfError, "no changes added"):
+            self.commit()                              # without -a, blob.bin is not taken
+        (self.r / "a.txt").write_text("changed\n")
+        with self.assertRaisesRegex(CmfError, "blob.bin"):
+            self.commit(all_=True)
+
+    def test_token_guard(self):
+        (self.r / "notes.md").write_text(f"{READ}\n")
+        sh(["git", "add", "notes.md"], self.r)
+        with self.assertRaisesRegex(CmfError, "JWT-shaped.*notes.md"):
+            self.commit()
+        self.assertEqual(sh(["git", "rev-parse", "HEAD"], self.r), self.head)
+
+    def test_nothing_to_commit(self):
+        with self.assertRaisesRegex(CmfError, "nothing to commit"):
+            self.commit()
+
+
 if __name__ == "__main__":
     unittest.main()
