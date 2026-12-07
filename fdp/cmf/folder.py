@@ -15,8 +15,8 @@ from pathlib import Path
 from . import CmfError
 from .objects import Obj
 from .remote import ensure_read_remote
-from .repo import JWT_B, config_get, head, run
-from .share import NAME_RE, _safe_relpath, check_meta, pending_key, share, shared_key
+from .repo import JWT_B, config_get, head, run, shares_root
+from .share import NAME_RE, _safe_relpath, check_meta, read_shared, share, shared_key
 from .upload import upload
 
 MAX_FILES = 1_000_000          # cmfshare's object limit per share
@@ -194,8 +194,7 @@ def open_entry(e: Entry) -> int:
 
 def state_dir(device: str, name: str) -> Path:
     """The hidden pointer-only repo for the folder share <name> on device."""
-    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    return Path(base) / "fdp" / "shares" / device / name
+    return shares_root() / device / name
 
 
 def description_for(src: Path, given) -> str:
@@ -225,6 +224,16 @@ def _hidden_repo(session, name: str) -> Path:
         (repo / ".gitignore").write_text("/data\n")
     ensure_read_remote(repo, session)
     return repo
+
+
+def _write_atomic(path: Path, body: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(body)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _has_head(repo) -> bool:
@@ -259,9 +268,12 @@ def publish(session, src, name, *, title, description=None, tag=None,
     body, dir_md5 = dir_object(entries)
     cache = Path(run(["dvc", "cache", "dir"], repo).stdout.strip())
     dir_local = cache / "files" / "md5" / dir_md5[:2] / dir_md5[2:]
-    if not dir_local.is_file():
-        dir_local.parent.mkdir(parents=True, exist_ok=True)
-        dir_local.write_bytes(body)
+    try:
+        good = dir_local.read_bytes() == body
+    except OSError:
+        good = False
+    if not good:                       # missing, or left short by an interrupted write
+        _write_atomic(dir_local, body)
     (repo / "data.dvc").write_text(dvc_file(dir_md5, entries))
     (repo / "README.md").write_text(f"# {meta['title']}\n\n{meta['description'].rstrip()}\n")
     run(["git", "add", "-A"], repo)
@@ -269,31 +281,35 @@ def publish(session, src, name, *, title, description=None, tag=None,
                                              check=False).returncode == 0)
     if committed:
         run(["git", "-c", f"user.name={login}", "-c", f"user.email={login}@users.fdp.invalid",
-             "commit", "-q", "-m", f"publish: {meta['title']}"], repo)
+             "commit", "--no-verify", "-q", "-m", f"publish: {meta['title']}"], repo)
     else:
         # "nothing to do" means HEAD was shared, not merely that the tree is unchanged:
         # a commit whose request never got in, or got an error result, is shared again.
         done = config_get(repo, shared_key(name, head(repo)))
         if done is not None:
-            say(f"{name} is unchanged since {done.rsplit('/', 1)[-1]}; nothing to do.")
+            path, shared_tag = read_shared(done)
+            version = str(path).rsplit("/", 1)[-1]
+            if meta.get("tag") and meta["tag"] != shared_tag:
+                say(f"Note: tag {meta['tag']} was not applied: this commit is already "
+                    f"shared as {version}, and a tag can only be set when sharing.")
+            say(f"{name} is unchanged since {version}; nothing to do.")
             return None
-    if committed or config_get(repo, pending_key(name, head(repo))) is None:
-        # On a rerun the earlier upload may have been partial; the store's
-        # existence check skips what is already there.
-        try:
-            objs = list({e.md5: Obj(e.md5, e.path, opener=functools.partial(open_entry, e),
-                                    label=e.relpath)
-                         for e in entries}.values())
-            objs.append(Obj(dir_md5, dir_local))
-            upload(session, objs, read_token=session.read_token(),
-                   store_token=session.store_token(), say=say)
-            moved = changed(entries)
-            if moved:
-                raise CmfError(f"{src} changed while it was being published ("
-                               + _listed(moved) + "); run it again")
-        except BaseException:
-            if committed:
-                _undo_commit(repo)
-            raise
+    # On a rerun (HEAD not shared yet) the earlier upload may have been
+    # partial; the store's existence check skips what is already there.
+    try:
+        objs = list({e.md5: Obj(e.md5, e.path, opener=functools.partial(open_entry, e),
+                                label=e.relpath)
+                     for e in entries}.values())
+        objs.append(Obj(dir_md5, dir_local))
+        upload(session, objs, read_token=session.read_token(),
+               store_token=session.store_token(), say=say)
+        moved = changed(entries)
+        if moved:
+            raise CmfError(f"{src} changed while it was being published ("
+                           + _listed(moved) + "); run it again")
+    except BaseException:
+        if committed:
+            _undo_commit(repo)
+        raise
     return share(session, repo, name, meta=meta, uploaded=True, allow_dirty=True,
                  wait=wait, say=say, poll=poll)

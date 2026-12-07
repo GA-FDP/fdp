@@ -18,8 +18,8 @@ import yaml
 from . import CmfError
 from .http import put_file, request
 from .objects import head_objects
-from .repo import (JWT_B, config_get, config_set, config_unset, edited_code, head, run,
-                   tracked_dirty)
+from .repo import (JWT_B, config_get, config_set, config_unset, edited_code, git_env,
+                   head, run, tracked_dirty)
 from .upload import upload
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")   # request.yaml `workflow`
@@ -122,6 +122,11 @@ def check_meta(meta) -> dict:
     for key in ("title", "description"):
         if _surrogates(meta.get(key)):
             raise CmfError(f"the {key} is not valid UTF-8")
+    for key in ("title", "description", "upstream"):
+        v = meta.get(key)
+        if isinstance(v, str) and JWT_B.search(v.encode("utf-8", "surrogatepass")):
+            # never echo it: it may be a live token
+            raise CmfError(f"the {key} contains a JWT-shaped string (a token?); remove it")
     if "title" in meta and not _title_ok(meta["title"]):
         raise CmfError(f"the title must be 1–{MAX_TITLE} characters on one line, with no "
                        "leading or trailing space and no control or bidi characters")
@@ -193,25 +198,46 @@ def pending_key(name, commit) -> str:
 
 
 def shared_key(name, commit) -> str:
-    """Records that commit was published as name: the share path
-    users/<login>/<name>/<version>, permanent once written."""
+    """Records that commit was published as name (see read_shared);
+    permanent once written."""
     return f"fdp-shared.{name}.c{commit}"
 
 
-def _pending_value(rid, meta) -> str:
-    return json.dumps({"request": rid, "meta": meta}, sort_keys=True)
+def _shared_value(share_path, tag) -> str:
+    return json.dumps({"share": share_path, "tag": tag}, sort_keys=True)
 
 
-def _read_pending(value) -> "tuple[str, dict]":
-    """(request id, metadata) of a pending key; fdp before 0.16 stored the
-    bare request id, which had no metadata."""
+def read_shared(value) -> "tuple[str, str | None]":
+    """(share path users/<login>/<name>/<version>, the tag it got or None)."""
     try:
         doc = json.loads(value)
     except ValueError:
-        return value, {}
+        return value, None
     if not isinstance(doc, dict):
-        return value, {}
-    return doc.get("request"), doc.get("meta") or {}
+        return value, None
+    return doc.get("share"), doc.get("tag")
+
+
+def _pending_value(rid, meta, sent=True, bundle=None) -> str:
+    doc = {"request": rid, "meta": meta, "sent": sent}
+    if bundle:
+        doc["bundle"] = bundle
+    return json.dumps(doc, sort_keys=True)
+
+
+def _read_pending(value) -> "tuple[str, dict, bool, dict | None]":
+    """(request id, metadata, sent, bundle) of a pending key. sent is False
+    from before the bundle PUT until request.yaml is in; bundle is the
+    sha256 and size of the bundle then sent. A missing sent (older fdp)
+    means True; fdp before 0.16 stored the bare request id, no metadata."""
+    try:
+        doc = json.loads(value)
+    except ValueError:
+        return value, {}, True, None
+    if not isinstance(doc, dict):
+        return value, {}, True, None
+    bundle = doc.get("bundle") if isinstance(doc.get("bundle"), dict) else None
+    return doc.get("request"), doc.get("meta") or {}, doc.get("sent") is not False, bundle
 
 
 def scan_history(repo, commit) -> "list[str]":
@@ -225,12 +251,13 @@ def scan_history(repo, commit) -> "list[str]":
         where.setdefault(sha, path)
         if path and JWT_B.search(path.encode("utf-8", "surrogateescape")):
             hits.append(f"{sha[:12]} {path} (name)")
-    check = subprocess.run(["git", "cat-file", "--batch-check"], cwd=repo, check=True,
+    env = git_env(repo)
+    check = subprocess.run(["git", "cat-file", "--batch-check"], cwd=repo, check=True, env=env,
                            input="\n".join(where) + "\n", capture_output=True,
                            text=True).stdout.split("\n")
     wanted = [c.split()[0] for c in check
               if len(c.split()) == 3 and c.split()[1] in ("blob", "commit", "tag")]
-    proc = subprocess.Popen(["git", "cat-file", "--batch"], cwd=repo,
+    proc = subprocess.Popen(["git", "cat-file", "--batch"], cwd=repo, env=env,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
     def feed():
@@ -275,24 +302,43 @@ def build_bundle(repo, dest: Path):
     return h.hexdigest(), dest.stat().st_size
 
 
-def _submit(session, repo, name, commit, paths, login, meta=None) -> str:
+def _exists(url, token) -> bool:
+    status, _ = request("HEAD", url, token)
+    if status in (200, 404):
+        return status == 200
+    raise CmfError(f"checking {url.rsplit('/', 1)[-1]}: HTTP {status}")
+
+
+def _submit(session, repo, name, commit, paths, login, meta=None, rid=None,
+            bundle=None) -> str:
+    """Send the bundle and request.yaml. The request id is ours: the pending
+    key holds it (sent: false) before anything is sent, so a rerun finds this
+    request instead of making another. rid and bundle: resend that request."""
     users_token = session.users_token()
-    rid = str(uuid.uuid4())
+    rid = rid or str(uuid.uuid4())
+    key = pending_key(name, commit)
     base = f"{session.users_url}/{login}/.requests/{rid}"
-    with tempfile.TemporaryDirectory() as td:
-        bundle = Path(td) / "repo.bundle"
-        sha, size = build_bundle(repo, bundle)
-        if size > MAX_BUNDLE:
-            raise CmfError(f"the bundle is {size} bytes; the limit is {MAX_BUNDLE}")
-        status = put_file(base + "/repo.bundle", users_token, bundle)
-        if status not in (200, 201, 204):
-            raise CmfError(f"uploading the bundle: HTTP {status}")
+    if bundle and _exists(base + "/repo.bundle", session.read_token()):
+        sha, size = bundle["sha256"], bundle["size"]           # it arrived last time
+    else:
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "repo.bundle"
+            sha, size = build_bundle(repo, path)
+            if size > MAX_BUNDLE:
+                raise CmfError(f"the bundle is {size} bytes; the limit is {MAX_BUNDLE}")
+            config_set(repo, key, _pending_value(rid, meta or {}, sent=False,
+                                                 bundle={"sha256": sha, "size": size}))
+            status = put_file(base + "/repo.bundle", users_token, path)
+            # create-only: a 403 onto a bundle that is there means it arrived
+            if status not in (200, 201, 204) and not (
+                    status == 403 and _exists(base + "/repo.bundle", session.read_token())):
+                raise CmfError(f"uploading the bundle: HTTP {status}")
     doc = _request_doc(name, commit, sha, size, paths, meta)
     status, _ = request("PUT", base + "/request.yaml", users_token,
                         data=yaml.safe_dump(doc, sort_keys=False).encode())
     if status not in (200, 201, 204):
         raise CmfError(f"uploading the request: HTTP {status}")
-    config_set(repo, pending_key(name, commit), _pending_value(rid, meta or {}))
+    config_set(repo, key, _pending_value(rid, meta or {}))
     return rid
 
 
@@ -339,8 +385,9 @@ def share(session, repo, name=None, paths=(), *, meta=None, uploaded=False, wait
     login = session.login()
     read_token = session.read_token()
     rid = config_get(repo, pending_key(name, commit))
+    sent, bundle = True, None
     if rid is not None:
-        rid, pending_meta = _read_pending(rid)
+        rid, pending_meta, sent, bundle = _read_pending(rid)
         if pending_meta != meta:
             raise CmfError(
                 f"a share of {name} with different metadata is still pending for "
@@ -361,6 +408,15 @@ def share(session, repo, name=None, paths=(), *, meta=None, uploaded=False, wait
         say(f"Submitted {login}/{name} at {commit[:12]}. This usually takes a few "
             "minutes; Ctrl-C is safe, and running "
             f"`fdp share {name}` again picks this request up.")
+    elif not sent and _result(session, read_token, login, rid) is None:
+        # The last run stopped between the bundle PUT and the request.yaml
+        # reply: did request.yaml arrive?
+        if _exists(f"{session.users_url}/{login}/.requests/{rid}/request.yaml", read_token):
+            config_set(repo, pending_key(name, commit), _pending_value(rid, meta))
+            say(f"A share of {commit[:12]} as {name} is already pending; checking it.")
+        else:
+            say(f"The share request for {commit[:12]} did not arrive; sending it again.")
+            _submit(session, repo, name, commit, paths, login, meta, rid=rid, bundle=bundle)
     else:
         say(f"A share of {commit[:12]} as {name} is already pending; checking it.")
     while True:
@@ -371,11 +427,14 @@ def share(session, repo, name=None, paths=(), *, meta=None, uploaded=False, wait
             say("Pending.")
             return None
         time.sleep(poll)
-    config_unset(repo, pending_key(name, commit))
     published = res.get("share")
     if isinstance(published, str) and "/" in published:
-        # ok, or published and then the tag failed: either way it is permanent
-        config_set(repo, shared_key(name, commit), published)
+        # ok, or published and then the tag failed: either way it is permanent.
+        # Recorded before the pending key goes, so no interruption can lead a
+        # rerun to submit this commit again.
+        tag = meta.get("tag") if res.get("status") == "ok" else None
+        config_set(repo, shared_key(name, commit), _shared_value(published, tag))
+    config_unset(repo, pending_key(name, commit))
     if res.get("status") != "ok":
         errs = res.get("errors") or ["no reason given"]
         if isinstance(res.get("share"), str) and "/" in res["share"]:

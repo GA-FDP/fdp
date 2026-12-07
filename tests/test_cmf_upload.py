@@ -140,6 +140,46 @@ class TestUploadFromFd(unittest.TestCase):
     def test_opener_does_not_change_equality(self):
         self.assertEqual(Obj(self.md5, self.f, opener=lambda: 0), Obj(self.md5, self.f))
 
+    def test_file_truncated_during_upload_refuses(self):
+        real = os.fdopen
+        f = self.f
+
+        class Truncating(_Appending):
+            def read(self, n=-1):
+                if not self.done:
+                    self.done = True
+                    os.truncate(f, 2)
+                    self.fh.seek(2)
+                return self.fh.read(n)
+        url = f"{self.s.store_url}/files/md5/{self.md5[:2]}/{self.md5[2:]}"
+        with mock.patch.object(H.os, "fdopen",
+                               side_effect=lambda fd, mode: Truncating(real(fd, mode), f)):
+            with self.assertRaisesRegex(CmfError, "^lbl changed while it was being uploaded"):
+                H.put_file(url, STORE, f, opener=lambda: os.open(f, os.O_RDONLY), label="lbl")
+
+    def test_409_retry_reopens_through_the_opener(self):
+        opened = []
+
+        def opener():
+            opened.append(1)
+            return os.open(self.f, os.O_RDONLY)
+        obj = Obj(self.md5, Path(self.td.name) / "not-there", opener=opener, label="f.bin")
+        real = U.put_file
+        calls = []
+
+        def first_409(url, token, path, **kw):
+            calls.append(kw)
+            if len(calls) == 1:
+                return 409
+            return real(url, token, path, **kw)
+        with mock.patch.object(U, "put_file", first_409):
+            self.assertEqual(U.upload(self.s, [obj], read_token=READ, store_token=STORE,
+                                      say=lambda m: None), 1)
+        self.assertEqual([c["opener"] for c in calls], [opener, opener])
+        self.assertEqual(opened, [1])                   # only the real PUT opened it
+        self.assertEqual(self.origin.path("/cmf/store/" + obj.relpath).read_bytes(),
+                         b"payload")
+
     def test_file_appended_during_upload_refuses(self):
         real = os.fdopen
         url = f"{self.s.store_url}/files/md5/{self.md5[:2]}/{self.md5[2:]}"

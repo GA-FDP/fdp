@@ -173,6 +173,9 @@ class FakeOrigin:
                 p.write_bytes(body)
                 if rel.endswith("/request.yaml") and "/.requests/" in rel:
                     origin._share(rel, body)
+                    if getattr(origin, "lose_request_reply", False):
+                        origin.lose_request_reply = False      # one-shot
+                        return self._send(500)                 # accepted; the reply is lost
                 self._send(201)
 
             def do_MKCOL(self):

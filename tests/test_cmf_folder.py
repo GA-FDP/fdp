@@ -362,10 +362,13 @@ class TestPublish(unittest.TestCase):
                 self._pub()
         self.assertEqual(self._versions(), [])
         commit = self._head()
+        rids = sorted(p.name for p in self.origin.path("/users/alice/.requests").iterdir())
         res = self._pub()
         self.assertEqual(res["status"], "ok")
         self.assertEqual(self._head(), commit)                  # the same commit is shared
         self.assertEqual(len(self._versions()), 1)
+        self.assertEqual(sorted(p.name for p in self.origin.path("/users/alice/.requests")
+                                .iterdir()), rids)              # under the same request id
         self.assertEqual(self.origin.last_request["commit"], commit)
 
     def test_tag_conflict_then_rerun_with_another_tag(self):                  # (b)
@@ -550,6 +553,154 @@ class TestPublish(unittest.TestCase):
         self.assertEqual(sh(["git", "rev-parse", "HEAD"], repo).strip(), first)
         self.assertEqual(self._pub()["status"], "ok")
         self.assertEqual(sh(["git", "rev-list", "--count", "HEAD"], repo).strip(), "2")
+
+    def _commits(self, name="hl-fits"):
+        repo = F.state_dir(self.s.device, name)
+        if not repo.is_dir():
+            return 0
+        r = subprocess.run(["git", "rev-list", "--count", "HEAD"], cwd=repo,
+                           capture_output=True, text=True)
+        return int(r.stdout.strip()) if r.returncode == 0 else 0
+
+    def test_jwt_in_description_refused_before_any_commit(self):            # P1
+        tok = jwt(sub="x")
+        with self.assertRaisesRegex(CmfError, "the description contains a JWT") as cm:
+            self._pub(description="see " + tok)
+        self.assertNotIn(tok[:20], str(cm.exception))
+        self.assertEqual(self._commits(), 0)
+        self.assertEqual(self._pub(description="clean now")["status"], "ok")
+
+    def test_jwt_in_readme_refused(self):
+        (self.d / "README.md").write_text("token " + jwt(sub="x") + "\n")
+        with self.assertRaisesRegex(CmfError, "JWT"):
+            self._pub()
+        self.assertEqual(self._commits(), 0)
+
+    def _global_git(self, text):
+        home = Path(self.td.name) / "home"
+        (home / ".config" / "git").mkdir(parents=True, exist_ok=True)
+        (home / ".gitconfig").write_text(text)
+        return unittest.mock.patch.dict(os.environ, {
+            "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")})
+
+    def test_global_hooks_do_not_run(self):                                  # P2
+        hooks = Path(self.td.name) / "hooks"
+        hooks.mkdir()
+        marker = Path(self.td.name) / "hook-ran"
+        (hooks / "pre-commit").write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n")
+        (hooks / "pre-commit").chmod(0o755)
+        with self._global_git(f"[core]\n\thooksPath = {hooks}\n"):
+            self.assertEqual(self._pub()["status"], "ok")
+        self.assertFalse(marker.exists())
+
+    def test_global_gpgsign_does_not_stop_publish(self):                    # P2
+        with self._global_git("[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = /bin/false\n"):
+            self.assertEqual(self._pub()["status"], "ok")
+
+    def test_git_config_env_is_ignored(self):
+        g = Path(self.td.name) / "gitconfig"
+        g.write_text("[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = /bin/false\n")
+        with unittest.mock.patch.dict(os.environ, {
+                "GIT_CONFIG_GLOBAL": str(g), "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": "commit.gpgsign", "GIT_CONFIG_VALUE_0": "true"}):
+            self.assertEqual(self._pub()["status"], "ok")
+
+    def test_inherited_git_dir_is_left_alone(self):
+        other = Path(self.td.name) / "other"
+        other.mkdir()
+        sh(["git", "init", "-q"], other)
+        before = sorted(p.relative_to(other).as_posix() for p in other.rglob("*"))
+        with unittest.mock.patch.dict(os.environ, {
+                "GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other),
+                "GIT_INDEX_FILE": str(other / ".git" / "index")}):
+            self.assertEqual(self._pub()["status"], "ok")
+        self.assertEqual(sorted(p.relative_to(other).as_posix() for p in other.rglob("*")),
+                         before)
+        self.assertEqual(self._commits(), 1)
+
+    def test_user_repo_keeps_the_user_config(self):
+        from fdp.cmf.repo import run
+        g = Path(self.td.name) / "gitconfig"
+        g.write_text("[fdptest]\n\tmarker = yes\n")
+        user = Path(self.td.name) / "userrepo"
+        user.mkdir()
+        sh(["git", "init", "-q"], user)
+        with unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(g)}):
+            self.assertEqual(run(["git", "config", "fdptest.marker"], user).stdout.strip(),
+                             "yes")
+            hidden = F.state_dir("d3d", "probe")
+            hidden.mkdir(parents=True)
+            sh(["git", "init", "-q"], hidden)
+            self.assertNotEqual(run(["git", "config", "fdptest.marker"], hidden,
+                                    check=False).returncode, 0)
+
+    def test_interrupt_between_unset_and_record(self):                       # P3
+        real = SH.config_set
+
+        def boom(repo, key, value):
+            if key.startswith("fdp-shared."):
+                raise KeyboardInterrupt
+            return real(repo, key, value)
+        with unittest.mock.patch.object(SH, "config_set", boom):
+            with self.assertRaises(KeyboardInterrupt):
+                self._pub()
+        self.assertEqual(len(self._versions()), 1)
+        self.assertEqual(self._pub()["status"], "ok")           # resumes the request
+        self.assertEqual(len(self._versions()), 1)
+
+    def test_interrupt_at_unset_then_rerun_does_nothing(self):
+        with unittest.mock.patch.object(SH, "config_unset", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self._pub()
+        (version,) = self._versions()
+        self.out.clear()
+        self.assertIsNone(self._pub())
+        self.assertTrue(any(f"unchanged since {version}; nothing to do" in m for m in self.out))
+        self.assertEqual(self._versions(), [version])
+
+    def test_truncated_dir_in_the_cache_is_rewritten(self):                  # P4
+        body, dmd5 = F.dir_object(F.walk(self.d))
+        repo = F._hidden_repo(self.s, "hl-fits")
+        cache = Path(sh(["dvc", "cache", "dir"], repo).strip())
+        p = cache / "files" / "md5" / dmd5[:2] / dmd5[2:]
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(body[:5])
+        self.assertEqual(self._pub()["status"], "ok")
+        self.assertEqual(p.read_bytes(), body)
+        self.assertEqual(self.origin.path(f"/cmf/store/files/md5/{dmd5[:2]}/{dmd5[2:]}")
+                         .read_bytes(), body)
+
+    def test_tag_on_an_already_shared_commit_is_not_applied(self):
+        self._pub()
+        (version,) = self._versions()
+        self.out.clear()
+        self.assertIsNone(self._pub(tag="v9"))
+        self.assertTrue(any("tag v9 was not applied" in m and version in m for m in self.out),
+                        self.out)
+        self.assertFalse(self.origin.path("/users/alice/hl-fits/tags/v9").exists())
+
+    def test_same_tag_on_an_already_shared_commit_is_quiet(self):
+        self._pub(tag="v1")
+        self.out.clear()
+        self.assertIsNone(self._pub(tag="v1"))
+        self.assertFalse(any("not applied" in m for m in self.out))
+
+    def test_keyboard_interrupt_during_upload_undoes_the_commit(self):
+        with unittest.mock.patch.object(F, "upload", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self._pub()
+        self.assertEqual(self._commits(), 0)
+        self.assertEqual(self._pub()["status"], "ok")
+
+    def test_no_wait_then_rerun_resumes(self):
+        self.origin.result_after = 1
+        self.assertIsNone(self._pub(wait=False))
+        self.assertTrue(any("Pending" in m for m in self.out))
+        self.assertEqual(self._pub()["status"], "ok")
+        self.assertEqual(len(self._versions()), 1)
+        puts = [r for r in self.origin.requests
+                if r[0] == "PUT" and (r[1] or "").endswith("/request.yaml")]
+        self.assertEqual(len(puts), 1)
 
     def test_no_token_lands_in_the_hidden_repo(self):
         self._pub()

@@ -4,13 +4,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
 from fdp.cmf import CmfError
 from fdp.cmf import share as SH
 from fdp.cmf.repo import config_get
-from cmf_helpers import READ, fake_session, make_repo, needs_tools, no_token_in_tree, sh
+from cmf_helpers import READ, fake_session, jwt, make_repo, needs_tools, no_token_in_tree, sh
 from cmf_fake_origin import FakeOrigin
 
 
@@ -55,8 +56,8 @@ class TestShare(unittest.TestCase):
     def test_records_the_shared_commit(self):
         res = self._share()
         commit = sh(["git", "rev-parse", "HEAD"], self.r).strip()
-        self.assertEqual(config_get(self.r, SH.shared_key("hl-transitions", commit)),
-                         res["share"])
+        self.assertEqual(SH.read_shared(config_get(
+            self.r, SH.shared_key("hl-transitions", commit))), (res["share"], None))
 
     def test_error_result_records_nothing_shared(self):
         self._share(meta={"tag": "v1"})
@@ -74,8 +75,123 @@ class TestShare(unittest.TestCase):
             self._share(meta={"tag": "v1"})
         (version,) = [v.name for v in self.origin.path("/users/alice/hl-transitions").iterdir()]
         commit = sh(["git", "rev-parse", "HEAD"], self.r).strip()
-        self.assertEqual(config_get(self.r, SH.shared_key("hl-transitions", commit)),
-                         f"users/alice/hl-transitions/{version}")
+        # published, but tag v1 was not applied
+        self.assertEqual(SH.read_shared(config_get(
+            self.r, SH.shared_key("hl-transitions", commit))),
+            (f"users/alice/hl-transitions/{version}", None))
+
+    def _head(self):
+        return sh(["git", "rev-parse", "HEAD"], self.r).strip()
+
+    def _versions(self):
+        d = self.origin.path("/users/alice/hl-transitions")
+        return sorted(p.name for p in d.iterdir() if p.name != "tags") if d.is_dir() else []
+
+    def _request_dirs(self):
+        return sorted(p.name for p in self.origin.path("/users/alice/.requests").iterdir())
+
+    def _puts(self, suffix):
+        return [r for r in self.origin.requests
+                if r[0] == "PUT" and (r[1] or "").endswith(suffix)]
+
+    def test_shared_tag_is_recorded(self):
+        res = self._share(meta={"tag": "v1"})
+        self.assertEqual(SH.read_shared(config_get(
+            self.r, SH.shared_key("hl-transitions", self._head()))), (res["share"], "v1"))
+
+    def test_read_shared_of_a_bare_path(self):
+        self.assertEqual(SH.read_shared("users/a/b/v"), ("users/a/b/v", None))
+
+    def test_interrupt_before_recording_the_share_resumes_once(self):
+        real = SH.config_set
+
+        def boom(repo, key, value):
+            if key.startswith("fdp-shared."):
+                raise KeyboardInterrupt
+            return real(repo, key, value)
+        with mock.patch.object(SH, "config_set", boom):
+            with self.assertRaises(KeyboardInterrupt):
+                self._share()
+        self.assertEqual(len(self._versions()), 1)
+        self.assertEqual(self._share()["status"], "ok")        # the pending request is resumed
+        self.assertEqual(len(self._versions()), 1)
+        self.assertEqual(len(self._puts("/request.yaml")), 1)
+
+    def test_share_is_recorded_before_pending_is_dropped(self):
+        with mock.patch.object(SH, "config_unset", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self._share()
+        self.assertIsNotNone(config_get(self.r, SH.shared_key("hl-transitions", self._head())))
+
+    def test_pending_is_written_before_the_bundle_put(self):
+        seen = []
+        real = SH.put_file
+
+        def spy(url, token, path, **kw):
+            seen.append(config_get(self.r, SH.pending_key("hl-transitions", self._head())))
+            return real(url, token, path, **kw)
+        with mock.patch.object(SH, "put_file", spy):
+            self._share()
+        rid, _, sent, bundle = SH._read_pending(seen[0])
+        self.assertFalse(sent)
+        self.assertEqual(sorted(bundle), ["sha256", "size"])
+        self.assertEqual(self._request_dirs(), [rid])
+
+    def test_lost_request_reply_then_rerun_polls_once(self):
+        self.origin.lose_request_reply = True
+        with self.assertRaisesRegex(CmfError, "uploading the request: HTTP 500"):
+            self._share()
+        rid, _, sent, _ = SH._read_pending(
+            config_get(self.r, SH.pending_key("hl-transitions", self._head())))
+        self.assertFalse(sent)
+        self.origin.result_after = 1         # the first RESULT poll on the rerun is a 404
+        self.assertEqual(self._share()["status"], "ok")
+        self.assertEqual(len(self._versions()), 1)
+        self.assertEqual(len(self._puts("/request.yaml")), 1)    # never sent again
+        self.assertEqual(len(self._puts("/repo.bundle")), 1)
+        self.assertIn(("HEAD", f"/users/alice/.requests/{rid}/request.yaml", "read"),
+                      self.origin.requests)
+
+    def test_request_put_never_arrived_then_rerun_resends_same_rid(self):
+        real = SH.request
+
+        def lost(method, url, *a, **k):
+            if method == "PUT" and url.endswith("/request.yaml"):
+                return 500, b""
+            return real(method, url, *a, **k)
+        with mock.patch.object(SH, "request", lost):
+            with self.assertRaisesRegex(CmfError, "uploading the request: HTTP 500"):
+                self._share()
+        (rid,) = self._request_dirs()
+        self.assertEqual(self._versions(), [])
+        self.assertEqual(self._share()["status"], "ok")
+        self.assertEqual(self._request_dirs(), [rid])           # the SAME request id
+        self.assertEqual(len(self._versions()), 1)
+        self.assertEqual(len(self._puts("/repo.bundle")), 1)    # the bundle was already there
+
+    def test_bundle_put_never_arrived_then_rerun_resends_it(self):
+        real = SH.put_file
+        with mock.patch.object(SH, "put_file", return_value=500):
+            with self.assertRaisesRegex(CmfError, "uploading the bundle: HTTP 500"):
+                self._share()
+        rid, _, sent, _ = SH._read_pending(
+            config_get(self.r, SH.pending_key("hl-transitions", self._head())))
+        self.assertFalse(sent)
+        self.assertEqual(self._share()["status"], "ok")
+        self.assertEqual(self._request_dirs(), [rid])
+        self.assertEqual(len(self._versions()), 1)
+
+    def test_jwt_in_metadata_is_refused_without_echoing_it(self):
+        tok = jwt(sub="x")
+        for key in ("title", "description"):
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(CmfError, f"the {key} contains a JWT") as cm:
+                    SH.check_meta({key: "see " + tok})
+                self.assertNotIn(tok[:20], str(cm.exception))
+        with self.assertRaisesRegex(CmfError, "JWT"):
+            self._share(meta={"description": "see " + tok})
+        self.assertEqual(self._request_dirs() if self.origin.path(
+            "/users/alice/.requests").is_dir() else [], [])
 
     def test_uploads_data_first(self):
         self._share()
