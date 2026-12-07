@@ -425,6 +425,11 @@ def share(session, repo, name=None, paths=(), *, meta=None, meta_defaults=(),
                     f"{rid}); run `fdp share {name}` with the same metadata as before to "
                     "check on it, and once it has finished, share again with the new "
                     "metadata")
+            if pending_meta.get("upstream") != meta.get("upstream"):
+                # the caller may have announced the new upstream; say what is sent
+                old = pending_meta.get("upstream")
+                say(f"Note: resuming the pending request for {commit[:12]}, which records "
+                    + (f"upstream {old}" if old else "no upstream") + ".")
             meta = pending_meta        # only a default differs: resume what was sent
     if rid is None:
         hits = scan_history(repo, commit)

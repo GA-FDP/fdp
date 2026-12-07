@@ -498,6 +498,25 @@ class TestShare(unittest.TestCase):
                 if r[0] == "PUT" and (r[1] or "").endswith("/request.yaml")]
         self.assertEqual(len(puts), 1)
 
+    def test_resumed_default_upstream_is_named(self):
+        self.origin.result_after = 1
+        self.assertIsNone(self._share(meta={"title": "A", "upstream": "https://github.com/a/old"},
+                                      meta_defaults={"upstream"}, wait=False))
+        self.out.clear()
+        self._share(meta={"title": "A", "upstream": "https://github.com/a/new"},
+                    meta_defaults={"upstream"})
+        self.assertTrue(any("https://github.com/a/old" in m and "pending" in m
+                            for m in self.out), self.out)
+
+    def test_resumed_request_without_upstream_says_so(self):
+        self.origin.result_after = 1
+        self.assertIsNone(self._share(meta={"title": "A"}, wait=False))
+        self.out.clear()
+        self._share(meta={"title": "A", "upstream": "https://github.com/a/new"},
+                    meta_defaults={"upstream"})
+        self.assertNotIn("upstream", self.origin.last_request)
+        self.assertTrue(any("records no upstream" in m for m in self.out), self.out)
+
     def test_typed_upstream_difference_still_refuses(self):
         self.origin.result_after = 1
         self.assertIsNone(self._share(meta={"upstream": "https://github.com/a/old"},
