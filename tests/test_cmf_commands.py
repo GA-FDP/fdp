@@ -76,6 +76,16 @@ class TestCommands(unittest.TestCase):
             fn(args, cwd=cwd)
         return out.getvalue()
 
+    def test_push_warns_about_changed_data_and_still_pushes(self):
+        (self.src / "a.txt").write_text("changed, not committed\n")
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            self._run(C.do_push, self.src)
+        self.assertIn("a.txt changed since your last commit", err.getvalue())
+        self.assertIn("fdp commit", err.getvalue())
+        self.assertEqual(sh(["git", "rev-parse", "main"], self.bare),
+                         sh(["git", "rev-parse", "HEAD"], self.src))
+
     def test_push_uploads_data_then_git_pushes(self):
         (self.src / "b.txt").write_text("b\n")
         sh(["dvc", "add", "-q", "b.txt"], self.src)

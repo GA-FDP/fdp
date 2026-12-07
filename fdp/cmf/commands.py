@@ -54,6 +54,11 @@ def _pull(repo, s, targets=()):
 
 def do_push(args, cwd="."):
     repo = root(cwd)
+    dirty = tracked_dirty(repo)
+    if dirty:
+        print(f"Warning: {', '.join(dirty)} changed since your last commit; this push "
+              "sends the committed version. Run `fdp commit` first to send the new one.",
+              file=sys.stderr)
     s = open_session(args.device)
     upload(s, head_objects(repo), read_token=s.read_token(), store_token=s.store_token())
     ensure_read_remote(repo, s, token_command(s))
