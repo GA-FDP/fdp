@@ -1,4 +1,4 @@
-"""`fdp cmf …` subcommands."""
+"""The data verbs: fdp push/pull/clone/share/shares (and the hidden fdp cmf …)."""
 from __future__ import annotations
 
 import argparse
@@ -194,35 +194,66 @@ def do_token(args):
     print(tok)
 
 
-def register(sub, add_device_arg) -> None:
-    p = sub.add_parser("cmf", help="Sync git + DVC data with the CMF store; share")
-    verbs = p.add_subparsers(dest="cmf_command", required=True)
-
-    def verb(name, func, help):
-        v = verbs.add_parser(name, help=help)
-        add_device_arg(v)
-        v.set_defaults(func=func if func is do_token else _cli(func),
-                       needs_env=False)
-        return v
-
-    verb("push", do_push, "Upload this repo's data, then git push")
-    v = verb("pull", do_pull, "git pull (or the share's newest version), then data")
+def _args_pull(v):
     v.add_argument("targets", nargs="*", help="Only these outputs")
-    v = verb("clone", do_clone, "Clone a git URL or a share, with its data")
+
+
+def _args_clone(v):
     v.add_argument("source", help="git URL, or <login>/<name>[/<version>]")
     v.add_argument("dir", nargs="?", default=None)
     v.add_argument("--no-pull", action="store_true", help="Code only")
-    v = verb("share", do_share, "Publish this commit as an immutable version")
+
+
+def _args_share(v):
     v.add_argument("name", nargs="?", default=None)
     v.add_argument("--path", action="append", default=[],
                    help="Share only outputs under this prefix (repeatable)")
     v.add_argument("--no-wait", action="store_true")
     v.add_argument("--allow-dirty", action="store_true")
-    v = verb("list", do_list, "List shares (yours by default)")
+
+
+def _args_shares(v):
     v.add_argument("login", nargs="?", default=None)
     v.add_argument("--all", action="store_true")
-    verb("token", do_token, "Print the read token (used by DVC)")
+
+
+# (name, handler, help, add-arguments). Registered at the top level and,
+# hidden, under `fdp cmf` (the P4 spelling).
+VERBS = [
+    ("push", do_push, "Upload this repo's data, then git push", None),
+    ("pull", do_pull, "git pull (or the share's newest version), then data", _args_pull),
+    ("clone", do_clone, "Clone a git URL or a share, with its data", _args_clone),
+    ("share", do_share, "Publish this commit as an immutable version", _args_share),
+    ("shares", do_list, "List shares (yours by default)", _args_shares),
+    ("token", do_token, "Print the read token (used by DVC)", None),
+]
+HIDDEN = {"token", "cmf"}
+
+
+def _add_verb(subparsers, add_device_arg, name, func, help, configure):
+    v = subparsers.add_parser(name, help=help)
+    add_device_arg(v)
+    v.set_defaults(func=func if func is do_token else _cli(func), needs_env=False)
+    if configure is not None:
+        configure(v)
+    return v
+
+
+def _hide(subparsers, names) -> None:
     # argparse prints help=SUPPRESS literally for a subcommand: drop its help
-    # entry instead, which hides it from `cmf -h` but keeps it runnable.
-    verbs._choices_actions[:] = [a for a in verbs._choices_actions
-                                 if a.dest != "token"]
+    # entry instead, and rebuild the usage's {a,b,...} from what is left, which
+    # hides it from -h but keeps it runnable.
+    subparsers._choices_actions[:] = [a for a in subparsers._choices_actions
+                                      if a.dest not in names]
+    subparsers.metavar = "{" + ",".join(a.dest for a in subparsers._choices_actions) + "}"
+
+
+def register(sub, add_device_arg) -> None:
+    for name, func, help, configure in VERBS:
+        _add_verb(sub, add_device_arg, name, func, help, configure)
+    # Repos set up by the P4 client run `fdp cmf token` from .dvc/config.local.
+    p = sub.add_parser("cmf", help="Old spelling of the data verbs")
+    verbs = p.add_subparsers(dest="cmf_command", required=True)
+    for name, func, help, configure in VERBS + [("list", do_list, "List shares", _args_shares)]:
+        _add_verb(verbs, add_device_arg, name, func, help, configure)
+    _hide(sub, HIDDEN)

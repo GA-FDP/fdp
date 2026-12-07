@@ -1,4 +1,5 @@
 import io
+import re
 import shlex
 import shutil
 import sys
@@ -168,11 +169,30 @@ class TestCommands(unittest.TestCase):
 
 
 class TestCliWiring(unittest.TestCase):
-    def test_parser_has_cmf_verbs(self):
+    def test_top_level_data_verbs(self):
         parser = cli.build_parser()
-        for verb in ("push", "pull", "clone", "share", "list", "token"):
+        for verb in ("push", "pull", "clone", "share", "shares", "token"):
+            args = parser.parse_args([verb] + (["x"] if verb == "clone" else []))
+            self.assertIs(args.needs_env, False)
+
+    def test_cmf_spelling_still_works(self):
+        parser = cli.build_parser()
+        for verb in ("push", "pull", "clone", "share", "shares", "list", "token"):
             args = parser.parse_args(["cmf", verb] + (["x"] if verb == "clone" else []))
             self.assertIs(args.needs_env, False)
+
+    def test_shares_and_cmf_list_run_the_same_handler(self):
+        parser = cli.build_parser()
+        self.assertIs(parser.parse_args(["shares"]).func.__wrapped__, C.do_list)
+        self.assertIs(parser.parse_args(["cmf", "list"]).func.__wrapped__, C.do_list)
+
+    def test_cmf_and_token_are_hidden(self):
+        parser = cli.build_parser()
+        usage, text = parser.format_usage(), parser.format_help()
+        self.assertIn("shares", usage)
+        self.assertNotIn("cmf", usage)
+        self.assertNotIn(",token", usage)
+        self.assertIsNone(re.search(r"^\s+(cmf|token)\s", text, re.M))
 
     def test_token_prints_only_the_token(self):
         out = io.StringIO()
