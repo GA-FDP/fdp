@@ -5,9 +5,12 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import yaml
 
 from . import CmfError
 from .classify import SNIFF, classify, classify_content, human, large_file_bytes
@@ -93,6 +96,95 @@ def add(cwd, paths, say=print) -> None:
         stage = [f"{rel}.dvc"] + ([gitignore] if (repo / gitignore).exists() else [])
         run(["git", "add", "--", *stage], repo)
         say(f"data: {rel} ({human(v.size)})")
+
+
+def _pipeline_stage(repo, rel):
+    """The stage of any dvc.lock in the repo that produces rel, if any."""
+    locks = _z(run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                    "--", "dvc.lock", "*/dvc.lock"], repo).stdout)
+    for lock in dict.fromkeys(locks):
+        if not (repo / lock).is_file():
+            continue
+        base = Path(lock).parent
+        stages = (yaml.safe_load((repo / lock).read_text()) or {}).get("stages") or {}
+        for name, st in stages.items():
+            for out in (st or {}).get("outs") or []:
+                path = os.path.normpath(base / str(out.get("path", "")))
+                if path == rel:
+                    return name
+    return None
+
+
+def _in_git(repo, rel) -> bool:
+    return run(_GIT + ["ls-files", "--error-unmatch", "--", rel], repo,
+               check=False).returncode == 0
+
+
+def _delete(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    elif os.path.lexists(path):
+        path.unlink()
+
+
+def rm(cwd, paths, *, cached=False, force=False, say=print) -> None:
+    """Stop tracking each path as data, the inverse of add; without cached the
+    file is deleted too. Staged for the next fdp commit, never committed."""
+    repo = root(cwd)
+    changed = {c.rstrip("/") for c in _data_status(repo).get("modified") or []}
+    todo = {}
+    for p in paths:                       # check every path before changing any
+        rel = _repo_rel(repo, cwd, p)
+        if rel.endswith(".dvc") and (repo / rel).is_file():
+            rel = rel[:-4]                # fdp rm x.dvc means x
+        stage = _pipeline_stage(repo, rel)
+        if stage:
+            raise CmfError(f"{rel} is produced by stage '{stage}'; remove the stage "
+                           "from dvc.yaml instead")
+        dvcfile, out = _owning_dvc_file(repo, rel)
+        if dvcfile is None:
+            raise CmfError(f"{rel} is in git, not data: use `git rm`" if _in_git(repo, rel)
+                           else f"{rel} is not tracked as data")
+        if out != rel and cached:
+            raise CmfError(f"{rel} is inside the data directory {out}, which is recorded "
+                           f"as one piece; `fdp rm --cached {out}` stops tracking all of it")
+        if out != rel and not os.path.lexists(repo / rel):
+            raise CmfError(f"{p}: no such file or directory")
+        if not cached and not force:
+            if out in changed:
+                raise CmfError(f"{out} has changes not yet recorded; `fdp commit` them "
+                               "first, or `fdp rm -f` to delete them")
+            if run(["git", "cat-file", "-e", f"HEAD:{dvcfile}"], repo, check=False).returncode:
+                raise CmfError(f"{out} was never committed, so nothing could bring it back; "
+                               "`fdp commit` it first, or `fdp rm -f` to delete it")
+        todo[rel] = (dvcfile, out)
+    whole = {rel for rel, (_, out) in todo.items() if rel == out}
+    unstaged_ignores = set()
+    for rel in whole:
+        gitignore = str(Path(rel).parent / ".gitignore")
+        if run(_GIT + ["diff", "--quiet", "--", gitignore], repo, check=False).returncode:
+            unstaged_ignores.add(gitignore)
+    for rel, (dvcfile, out) in todo.items():
+        if rel != out:
+            if out not in whole:          # else removed with its directory below
+                _delete(repo / rel)
+                say(f"deleted {rel}; the next fdp commit records {out} without it")
+            continue
+        run(["dvc", "remove", dvcfile], repo)
+        gitignore = str(Path(rel).parent / ".gitignore")
+        stage = [dvcfile]
+        if gitignore in unstaged_ignores:
+            say(f"{gitignore} had other changes, so it is left unstaged; "
+                f"`git add {shlex.quote(gitignore)}` when ready.")
+        elif (repo / gitignore).exists() or _in_git(repo, gitignore):
+            stage.append(gitignore)
+        run(_GIT + ["add", "-A", "--", *stage], repo)
+        if cached:
+            say(f"{rel} is no longer data; it is untracked now. `git add` it to keep it in git.")
+        else:
+            _delete(repo / rel)
+            say(f"removed: {rel}")
+    say("Earlier versions stay in the store and in every share already made.")
 
 
 def _data_status(repo) -> dict:
