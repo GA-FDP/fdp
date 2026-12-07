@@ -113,6 +113,20 @@ class TestAdd(unittest.TestCase):
         with self.assertRaisesRegex(CmfError, "outside the repository"):
             self.add(str(outside))
 
+    def test_absolute_path_through_a_symlinked_directory(self):
+        link = Path(self.td.name) / "via"
+        link.symlink_to(self.r)
+        (self.r / "real.h5").write_bytes(b"x" * 10)
+        W.add(link, [str(link / "real.h5")], say=self.said.append)
+        self.assertIn("real.h5.dvc", self.staged())
+
+    def test_root_and_bookkeeping_are_refused(self):
+        with self.assertRaisesRegex(CmfError, "repository itself"):
+            self.add(".")
+        for p in (".git", ".dvc/config"):
+            with self.assertRaisesRegex(CmfError, "bookkeeping"):
+                self.add(p)
+
     def test_failed_dvc_add_puts_the_file_back_in_git(self):
         (self.r / "keep.txt").write_text("k\n")
         sh(["git", "add", "keep.txt"], self.r)

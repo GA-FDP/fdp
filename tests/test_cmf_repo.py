@@ -85,6 +85,15 @@ class TestRepo(unittest.TestCase):
         sh(["git", "add", "notes.md"], self.r)
         self.assertEqual(R.jwt_in_diff(self.r), ["notes.md"])
 
+    def test_jwt_in_a_quoted_name_and_after_a_plus_plus_line(self):
+        from cmf_helpers import READ
+        (self.r / "\u00e9t\u00e9.md").write_text(f"{READ}\n")
+        (self.r / "pp.md").write_text(f"++ x\n{READ}\n")
+        (self.r / "with space.md").write_text(f"{READ}\n")
+        sh(["git", "add", "-A"], self.r)
+        self.assertEqual(R.jwt_in_diff(self.r),
+                         sorted(["\u00e9t\u00e9.md", "pp.md", "with space.md"]))
+
     def test_jwt_in_worktree_diff_only_when_asked(self):
         from cmf_helpers import READ
         (self.r / ".gitignore").write_text(f"# {READ}\n", encoding="utf-8")

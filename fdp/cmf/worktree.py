@@ -39,10 +39,18 @@ _PIPELINE = re.compile(r"overlaps with an output of stage: '([^']+)'")
 def _repo_rel(repo: Path, cwd, p) -> str:
     """p (relative to cwd, or absolute) as a path relative to the repo top.
     Symlinks in p itself are kept: DVC tracks the link's path."""
-    full = os.path.abspath(os.path.join(os.path.realpath(cwd), p))
+    full = os.path.abspath(os.path.join(os.path.realpath(cwd), str(p)))
+    # resolve symlinks in the parent (repos reached through a symlinked dir), not the last part
+    full = os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full))
     rel = os.path.relpath(full, repo)
-    if rel == "." or rel.startswith(".." + os.sep) or rel == "..":
+    if rel == "..":
         raise CmfError(f"{p} is outside the repository")
+    if rel.startswith(".." + os.sep):
+        raise CmfError(f"{p} is outside the repository")
+    if rel == ".":
+        raise CmfError(f"{p} is the repository itself; add the files or directories in it")
+    if rel.split(os.sep)[0] in (".git", ".dvc"):
+        raise CmfError(f"{p} is git's or fdp's own bookkeeping, not data")
     return rel
 
 
@@ -59,13 +67,13 @@ def add(cwd, paths, say=print) -> None:
         if v.kind == "code":
             say(f"Warning: {rel} looks like code ({v.reason}); as data it won't show "
                 "in diffs or reviews. `git add` is usually right for it.")
-        in_git = bool(run(["git", "ls-files", "--", rel], repo).stdout.strip())
+        in_git = bool(run(["git", "--literal-pathspecs", "ls-files", "--", rel], repo).stdout.strip())
         if in_git:
-            run(["git", "rm", "-r", "-q", "--cached", "--", rel], repo)
+            run(["git", "--literal-pathspecs", "rm", "-r", "-q", "--cached", "--", rel], repo)
         r = run(["dvc", "add", rel], repo, check=False)
         if r.returncode:
             if in_git:
-                run(["git", "reset", "-q", "--", rel], repo)
+                run(["git", "--literal-pathspecs", "reset", "-q", "--", rel], repo)
             msg = (r.stderr or r.stdout).strip()
             m = _PIPELINE.search(msg)
             if m:

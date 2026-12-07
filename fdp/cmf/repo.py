@@ -104,18 +104,27 @@ def config_unset(repo, key) -> None:
 
 def jwt_in_diff(repo, worktree=False) -> "list[str]":
     """Paths whose staged changes (with worktree, also unstaged ones) add a
-    JWT-shaped string. Binary diffs are not looked into; share's history scan
-    still is."""
+    JWT-shaped string, or whose names hold one. Binary diffs are not looked
+    into; share's history scan still is."""
     hits = set()
-    cmds = [["git", "diff", "--cached"]] + ([["git", "diff"]] if worktree else [])
-    for cmd in cmds:
-        out = subprocess.run(cmd + ["--no-color", "--no-ext-diff", "-U0"], cwd=repo,
-                             capture_output=True, check=True).stdout
-        path = None
-        for line in out.split(b"\n"):
-            if line.startswith(b"+++ "):
-                path = (line[6:].decode("utf-8", "surrogateescape")
-                        if line.startswith(b"+++ b/") else None)
-            elif line.startswith(b"+") and path and JWT_B.search(line):
+    for cached in ([True, False] if worktree else [True]):
+        base = ["git", "--literal-pathspecs", "diff"] + (["--cached"] if cached else [])
+        names = subprocess.run(base + ["--name-only", "-z"], cwd=repo, capture_output=True,
+                               check=True).stdout.split(b"\0")
+        for name in filter(None, names):
+            path = name.decode("utf-8", "surrogateescape")
+            if JWT_B.search(name):
                 hits.add(path)
+                continue
+            out = subprocess.run(base + ["--no-color", "--no-ext-diff", "-U0", "--", path],
+                                 cwd=repo, capture_output=True, check=True).stdout
+            in_hunk = False          # a "+++" before the first @@ is a header, after it content
+            for line in out.split(b"\n"):
+                if line.startswith(b"diff --git "):
+                    in_hunk = False
+                elif line.startswith(b"@@"):
+                    in_hunk = True
+                elif in_hunk and line.startswith(b"+") and JWT_B.search(line):
+                    hits.add(path)
+                    break
     return sorted(hits)
