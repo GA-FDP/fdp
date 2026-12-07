@@ -336,6 +336,45 @@ class TestCommit(unittest.TestCase):
         with self.assertRaisesRegex(CmfError, "blob.bin"):
             self.commit(all_=True)
 
+    def test_data_guard_sees_a_directory_path_and_renames(self):
+        (self.r / "src").mkdir()
+        (self.r / "src" / "t.csv").write_text("x\n")
+        sh(["git", "add", "src"], self.r)
+        sh(["git", "commit", "-q", "-m", "s"], self.r)
+        (self.r / "src" / "t.csv").write_text("x" * 200_000)
+        with self.assertRaisesRegex(CmfError, "src/t.csv"):
+            self.commit(paths=["src"])
+        sh(["git", "checkout", "-q", "--", "src"], self.r)
+        (self.r / "big.csv").write_text("y" * 200_000)
+        sh(["git", "add", "big.csv"], self.r)
+        self.commit(allow_in_git=True)
+        sh(["git", "mv", "big.csv", "big2.csv"], self.r)
+        with self.assertRaisesRegex(CmfError, "big2.csv"):
+            self.commit()
+
+    def test_unknown_path_is_refused_before_anything_changes(self):
+        (self.r / "a.txt").write_text("changed\n")
+        with self.assertRaisesRegex(CmfError, "neither in git nor data"):
+            self.commit(paths=["nope.py"])
+        self.assertEqual(W.status(self.r).data_changed, ["a.txt"])
+        self.assertEqual(sh(["git", "diff", "--cached", "--name-only"], self.r), "")
+
+    def test_path_inside_a_data_directory_commits_that_directory(self):
+        r = make_repo(Path(self.td.name) / "d", files={"a.txt": "a\n"}, dirs={"data": {"x": "x\n"}})
+        (r / "data" / "x").write_text("changed\n")
+        W.commit(r, "m", paths=["data/x"], say=quiet)
+        self.assertEqual(sh(["git", "show", "--name-only", "--format=", "HEAD"], r).split(),
+                         ["data.dvc"])
+
+    def test_token_check_with_paths_looks_only_at_them(self):
+        (self.r / "notes.md").write_text(f"{READ}\n")
+        sh(["git", "add", "notes.md"], self.r)
+        sh(["git", "commit", "-q", "--no-verify", "-m", "n"], self.r)
+        (self.r / "notes.md").write_text(f"{READ}\n{READ}\n")      # unrelated, unstaged
+        (self.r / "a.txt").write_text("changed\n")
+        self.commit(paths=["a.txt"])
+        self.assertEqual(self.committed(), ["a.txt.dvc"])
+
     def test_token_guard(self):
         (self.r / "notes.md").write_text(f"{READ}\n")
         sh(["git", "add", "notes.md"], self.r)

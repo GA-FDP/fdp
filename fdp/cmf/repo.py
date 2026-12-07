@@ -105,15 +105,16 @@ def config_unset(repo, key) -> None:
     run(["git", "config", "--local", "--unset", key], repo, check=False)
 
 
-def jwt_in_diff(repo, worktree=False) -> "list[str]":
+def jwt_in_diff(repo, worktree=False, paths=()) -> "list[str]":
     """Paths whose staged changes (with worktree, also unstaged ones) add a
-    JWT-shaped string, or whose names hold one. Binary diffs are not looked
+    JWT-shaped string, or whose names hold one; only under paths, if given. Binary diffs are not looked
     into; share's history scan still is."""
     hits = set()
     for cached in ([True, False] if worktree else [True]):
         base = ["git", "--literal-pathspecs", "diff"] + (["--cached"] if cached else [])
-        names = subprocess.run(base + ["--name-only", "-z"], cwd=repo, capture_output=True,
-                               check=True).stdout.split(b"\0")
+        limit = ["--", *paths] if paths else []
+        names = subprocess.run(base + ["--name-only", "-z", *limit], cwd=repo,
+                               capture_output=True, check=True).stdout.split(b"\0")
         for name in filter(None, names):
             path = name.decode("utf-8", "surrogateescape")
             if JWT_B.search(name):

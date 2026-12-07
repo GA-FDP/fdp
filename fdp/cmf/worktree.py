@@ -212,17 +212,33 @@ def _z(out: str) -> "list[str]":
     return [p for p in out.split("\0") if p]
 
 
+_GIT = ["git", "--literal-pathspecs"]
+_CHANGED = ["--name-only", "--no-renames", "--diff-filter=AM", "-z"]   # a rename counts as added
+
+
 def _going_into_git(repo, all_, pathspec) -> "list[str]":
     """Files this git commit would take content from, bar DVC's bookkeeping."""
-    if pathspec:
-        names = {p for p in pathspec if (repo / p).is_file()}
+    if pathspec:                          # git commit --only: worktree content of these paths
+        has_head = run(_GIT + ["rev-parse", "-q", "--verify", "HEAD"], repo,
+                       check=False).returncode == 0
+        cmd = (["diff", "HEAD", *_CHANGED] if has_head else ["ls-files", "-z"])
+        names = set(_z(run(_GIT + cmd + ["--", *pathspec], repo).stdout))
     else:
-        names = set(_z(run(["git", "--literal-pathspecs", "diff", "--cached", "--name-only",
-                            "--diff-filter=AM", "-z"], repo).stdout))
+        names = set(_z(run(_GIT + ["diff", "--cached", *_CHANGED], repo).stdout))
         if all_:
-            names |= set(_z(run(["git", "--literal-pathspecs", "diff", "--name-only",
-                                 "--diff-filter=AM", "-z"], repo).stdout))
-    return sorted(n for n in names if not _is_tracking_file(n) and not n.endswith(".gitignore"))
+            names |= set(_z(run(_GIT + ["diff", *_CHANGED], repo).stdout))
+    return sorted(n for n in names if (repo / n).is_file() and not _is_tracking_file(n)
+                  and not n.endswith(".gitignore"))
+
+
+def _owning_dvc_file(repo, rel):
+    """(the .dvc file, its output) for rel or the data directory holding it."""
+    parts = Path(rel).parts
+    for i in range(len(parts), 0, -1):
+        out = str(Path(*parts[:i]))
+        if (repo / f"{out}.dvc").is_file():
+            return f"{out}.dvc", out
+    return None, None
 
 
 def commit(cwd, message, *, all_=False, paths=(), allow_in_git=False, say=print) -> None:
@@ -230,18 +246,27 @@ def commit(cwd, message, *, all_=False, paths=(), allow_in_git=False, say=print)
     staged first. Never -a unless asked."""
     repo = root(cwd)
     large = large_file_bytes(repo)
-    changed = sorted(_data_status(repo).get("modified") or [])
+    # dvc lists a changed directory output as "dir/"
+    changed = sorted(c.rstrip("/") for c in _data_status(repo).get("modified") or [])
     pathspec = []
     if paths:
-        rels = [_repo_rel(repo, cwd, p) for p in paths]
-        for rel in rels:
-            if (repo / f"{rel}.dvc").exists():
-                pathspec.append(f"{rel}.dvc")
-            elif rel in changed:
+        outs = set()
+        for rel in (_repo_rel(repo, cwd, p) for p in paths):
+            dvcfile, out = _owning_dvc_file(repo, rel)
+            if dvcfile:
+                pathspec.append(dvcfile)
+                outs.add(out)
+            elif rel in changed:              # a pipeline output
                 pathspec.append("dvc.lock")
-            else:
+                outs.add(rel)
+            elif run(_GIT + ["ls-files", "--error-unmatch", "--", rel], repo,
+                     check=False).returncode == 0:
                 pathspec.append(rel)
-        changed = [c for c in changed if c in rels]
+            else:
+                raise CmfError(f"{rel} is neither in git nor data: `git add` or "
+                               "`fdp add` it first")
+        pathspec = list(dict.fromkeys(pathspec))
+        changed = [c for c in changed if c in outs]
     offenders = []
     for name in _going_into_git(repo, all_, pathspec):
         v = classify(repo / name, large)
@@ -252,7 +277,7 @@ def commit(cwd, message, *, all_=False, paths=(), allow_in_git=False, say=print)
         raise CmfError(", ".join(offenders) + " would go into git history, and into every "
                        "share of this repo, permanently. Track it as data with "
                        f"`fdp add {first}`, or put it in git anyway with --allow-in-git.")
-    hits = jwt_in_diff(repo, worktree=all_ or bool(pathspec))
+    hits = jwt_in_diff(repo, worktree=all_ or bool(pathspec), paths=pathspec)
     if hits:
         raise CmfError("JWT-shaped strings (tokens?) in " + ", ".join(hits)
                        + "; remove them before committing")
