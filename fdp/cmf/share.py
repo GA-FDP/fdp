@@ -204,8 +204,8 @@ def share(session, repo, name=None, paths=(), *, wait=True, allow_dirty=False,
         say("Note: a share carries this commit's full git history, "
             "readable by every DIII-D member.")
         rid = _submit(session, repo, name, commit, paths, login)
-        say(f"Submitted {login}/{name} at {commit[:12]}. Newly pushed data takes "
-            "up to ~45 minutes to verify; Ctrl-C is safe, and running "
+        say(f"Submitted {login}/{name} at {commit[:12]}. This usually takes a few "
+            "minutes; Ctrl-C is safe, and running "
             f"`fdp cmf share {name}` again picks this request up.")
     else:
         say(f"A share of {commit[:12]} as {name} is already pending; checking it.")

@@ -25,8 +25,8 @@ fdp cmf list [login] [--all]
 --write`. Data goes to the device's append-only CMF store (d3d:
 `/fdp-d3d/cmf/store`). Everything there, and every share, is readable by all
 DIII-D members, and a share is permanent. A share carries the commit's full
-git history. Newly pushed data takes up to ~45 minutes to become shareable;
-`share` can be interrupted and run again. The git remote can be anywhere,
+git history. A share usually takes a few minutes to go through; `share` can
+be interrupted and run again. The git remote can be anywhere,
 GitHub included. No token is ever written into your repo: `.dvc/config.local`
 gets a DVC remote named `fdp` that asks `fdp cmf token` for one when DVC needs
 it, so plain `dvc pull -r fdp` works too.
