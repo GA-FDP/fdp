@@ -374,6 +374,7 @@ class TestUpstreamUrl(unittest.TestCase):
                        "https://my_host/x", 'https://github.com/a"b', "https://github.com:0/x"):
             with self.subTest(remote=remote):
                 self.assertIsNone(self._url(remote))
+        self.assertIsNone(self._url("https://github.com/a/b;tok=1"))   # path parameter
         self.assertEqual(self._url("https://tok@github.com:8443/a/b"),
                          "https://github.com:8443/a/b")
 

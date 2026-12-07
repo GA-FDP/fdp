@@ -141,8 +141,8 @@ def check_meta(meta) -> dict:
 
 def upstream_url(repo) -> "str | None":
     """origin's URL as https with no user info, query or fragment; None if
-    there is no origin, it is not reachable over https, or cmfshare would
-    refuse the result as an upstream."""
+    there is no origin, it is not reachable over https, its path has a ';'
+    parameter, or cmfshare would refuse the result as an upstream."""
     r = run(["git", "remote", "get-url", "origin"], repo, check=False)
     url = r.stdout.strip() if r.returncode == 0 else ""
     if url.startswith("git@github.com:"):
@@ -153,6 +153,8 @@ def upstream_url(repo) -> "str | None":
     except ValueError:
         return None
     if p.scheme != "https" or not p.hostname:
+        return None
+    if ";" in p.path:                  # a path parameter can carry a credential
         return None
     host = p.hostname + (f":{port}" if port is not None else "")
     out = urlunsplit(("https", host, p.path, "", ""))
