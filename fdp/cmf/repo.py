@@ -31,7 +31,7 @@ def root(cwd=".") -> Path:
         raise CmfError("not inside a git repository")
     top = Path(r.stdout.strip()).resolve()
     if not (top / ".dvc").is_dir():
-        raise CmfError(f"{top} is not a DVC repository; run `dvc init` first")
+        raise CmfError(f"{top} is not set up for fdp data tracking; run `fdp init` first")
     return top
 
 

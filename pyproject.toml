@@ -32,8 +32,11 @@ fdp = "fdp.cli:main"
 # Ship the logos shipped under fdp/logos/ so consumers (notably the
 # toksearch chat GUI) can find the FDP brand image at runtime via
 # fdp.main_logo_path().
+[project.entry-points."toksearch.llm.skills"]
+fdp = "fdp.agent_skills:skills_path"
+
 [tool.setuptools.package-data]
-fdp = ["logos/*.png"]
+fdp = ["logos/*.png", "agent_skills/*/SKILL.md"]
 
 [tool.versioneer]
 VCS = "git"

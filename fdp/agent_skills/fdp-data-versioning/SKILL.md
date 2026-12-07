@@ -1,0 +1,78 @@
+---
+name: fdp-data-versioning
+description: Use when saving, versioning or sharing analysis results and data with FDP, fetching someone's FDP share, or when fdp init, add, commit, push, share, clone, pull or rm comes up, including a refused fdp commit, a login or token error from push or share, or removing data that was already shared.
+user-invocable: false
+license: Apache-2.0
+compatibility: Claude Code
+metadata:
+  author: GA-FDP
+  version: "1.0"
+  url: https://github.com/GA-FDP/fdp
+---
+
+# Versioning and sharing data with fdp
+
+fdp keeps code in git and data beside it (DVC underneath; users never type
+`dvc`). `fdp -h` and `fdp <cmd> -h` give the commands. This skill covers what
+help text can't: what is permanent, who sees it, and what only the user can do.
+
+## Ask first, even when told "just do it"
+
+| Action | Why it needs the user's yes |
+|---|---|
+| `fdp share [NAME]` | Publishes a permanent snapshot that **every DIII-D member** can read. Neither you nor the user can delete it. Confirm the name (default: the repo folder's name) and that everything in it may be seen by all of DIII-D. |
+| `fdp commit --allow-in-git` | Puts a data-looking file into git history, and into every share, for good. The usual answer is `fdp add` it instead. |
+| `fdp rm -f` | Deletes data changes that were never committed; nothing can bring them back. |
+| `fdp commit -a` | Sweeps in edits the user left unstaged, maybe on purpose. Commit what is staged; list the unstaged files and ask. Use `-a` only when they said "everything" or "all my changes". |
+
+"I'm in a hurry, don't ask me" does not cover these. Do every other step,
+then stop and ask in one line. Waiting costs minutes; an unwanted share is
+forever.
+
+## How sharing works
+
+- There is no sharing with one person. A share is `<login>/<name>`; to share
+  with Alice, the user sends her that name and she runs
+  `fdp clone <login>/<name>`. `fdp shares <login>` lists someone's shares.
+- `fdp share NAME` again, after new commits, adds a version; old versions stay.
+- A share takes a few minutes. If interrupted, run the same command again.
+
+## Logins: the user does these, in their own terminal
+
+- Read (`clone`, `pull`, `shares`): `fdp login`.
+- Write (`push`, `share`): `fdp login --write`. Say `--write` even if the
+  error only says `fdp login`, so they don't log in twice.
+- Both open a browser sign-in you cannot complete. Never read, print or paste
+  tokens or anything under `~/.fdp`.
+- "Unable to locate /fdp-d3d/…" usually means an expired token: same fix.
+
+## Workflow
+
+`fdp init` → `fdp add <data>` and `git add <code>` → `fdp status` →
+`fdp commit -m MSG` → `fdp push` → (ask) `fdp share NAME`.
+
+- Data: large or binary outputs (`fdp status` lists "Probably data, not
+  added"). Code, configs, small text: `git add`.
+- Changed data needs no `fdp add`: a plain `fdp commit` records it.
+- Only if `fdp push` prints "No upstream branch: data uploaded", run
+  `git push -u origin <branch>` once.
+- Once the user has said yes to a share (name and audience), run it; don't
+  ask again.
+
+## When fdp refuses
+
+| Message | Do |
+|---|---|
+| `X … would go into git history` | `fdp add X`, then commit again. |
+| `JWT-shaped strings (tokens?) in F` | A token is in F. Remove it, tell the user, commit again. Never work around it. |
+| `X is neither in git nor data` | `git add` or `fdp add` it first. |
+| `… run fdp init first` | `fdp init`. |
+| `fdp -h` prints Graphviz usage | Graphviz's `fdp`, not FDP's: the FDP environment is not active. |
+
+## Removing data
+
+- `fdp rm X` stops tracking X and deletes it; `fdp rm --cached X` keeps the
+  file. The next `fdp commit` records it.
+- Neither touches data already pushed or shared, and no fdp command can.
+  Say so plainly. If it must go, the user asks the FDP origin administrators.
+  Never describe `fdp rm` as removing something from a share.
