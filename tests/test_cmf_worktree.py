@@ -1,0 +1,420 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from fdp.cmf import CmfError
+from fdp.cmf import worktree as W
+from cmf_helpers import READ, fake_session, make_repo, needs_tools, sh
+
+SESSION = fake_session("http://127.0.0.1:9")      # init and status never connect
+
+
+def quiet(*_):
+    pass
+
+
+@needs_tools
+class TestInit(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.t = Path(self.td.name)
+
+    def remote_cmd(self, repo):
+        return sh(["dvc", "config", "--local", "remote.fdp.bearer_token_command"], repo).strip()
+
+    def test_empty_directory(self):
+        d = self.t / "new"
+        d.mkdir()
+        top = W.init(d, SESSION, say=quiet)
+        self.assertEqual(top, d.resolve())
+        self.assertTrue((d / ".git").is_dir() and (d / ".dvc").is_dir())
+        self.assertTrue(self.remote_cmd(d).endswith(" token"))
+        self.assertIn(".dvc/config", sh(["git", "status", "--porcelain"], d))   # staged, not committed
+
+    def test_git_repo_without_dvc(self):
+        d = self.t / "g"
+        d.mkdir()
+        sh(["git", "init", "-q"], d)
+        W.init(d, SESSION, say=quiet)
+        self.assertTrue((d / ".dvc").is_dir())
+
+    def test_existing_repo_from_a_subdirectory_and_twice(self):
+        r = make_repo(self.t / "r", files={"a.txt": "a\n"})
+        (r / "sub").mkdir()
+        self.assertEqual(W.init(r / "sub", SESSION, say=quiet), r.resolve())
+        before = sh(["git", "status", "--porcelain"], r)
+        W.init(r, SESSION, say=quiet)
+        self.assertEqual(sh(["git", "status", "--porcelain"], r), before)
+        self.assertFalse((r / "sub" / ".dvc").exists())
+
+
+@needs_tools
+class TestAdd(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.r = make_repo(Path(self.td.name) / "r", files={"a.txt": "a\n"})
+        self.said = []
+
+    def add(self, *paths, cwd=None):
+        W.add(cwd or self.r, list(paths), say=self.said.append)
+
+    def staged(self):
+        return sh(["git", "diff", "--cached", "--name-only"], self.r).split()
+
+    def test_file(self):
+        (self.r / "fit.h5").write_bytes(b"x" * 2000)
+        self.add("fit.h5")
+        self.assertIn("fit.h5.dvc", self.staged())
+        self.assertIn(".gitignore", self.staged())
+        self.assertIn("data: fit.h5 (2.0 KB)", self.said)
+
+    def test_directory_from_a_subdirectory(self):
+        (self.r / "sub" / "scans").mkdir(parents=True)
+        (self.r / "sub" / "scans" / "s1").write_text("1\n")
+        self.add("scans", cwd=self.r / "sub")
+        self.assertIn("sub/scans.dvc", self.staged())
+        self.assertIn("sub/.gitignore", self.staged())
+
+    def test_file_already_in_git_becomes_data(self):
+        (self.r / "big.bin").write_bytes(b"\0" * 100)
+        sh(["git", "add", "big.bin"], self.r)
+        sh(["git", "commit", "-q", "-m", "oops"], self.r)
+        self.add("big.bin")
+        self.assertEqual(sh(["git", "ls-files", "big.bin"], self.r), "")
+        self.assertIn("big.bin.dvc", self.staged())
+        self.assertTrue(any("was in git; it is now data" in m for m in self.said))
+
+    def test_code_file_warns_and_is_added(self):
+        (self.r / "fit.py").write_text("print(1)\n")
+        self.add("fit.py")
+        self.assertIn("fit.py.dvc", self.staged())
+        self.assertTrue(any("looks like code" in m for m in self.said))
+
+    def test_changed_data_again_records_a_new_version(self):
+        (self.r / "a.txt").write_text("changed\n")
+        self.add("a.txt")
+        self.assertIn("a.txt.dvc", self.staged())
+
+    def test_pipeline_output_is_refused(self):
+        (self.r / "dvc.yaml").write_text(
+            "stages:\n  gen:\n    cmd: echo g > out.txt\n    outs:\n    - out.txt\n")
+        sh(["dvc", "repro", "-q"], self.r)
+        (self.r / "out.txt").write_text("edited\n")
+        with self.assertRaisesRegex(CmfError, "produced by stage 'gen'.*dvc repro"):
+            self.add("out.txt")
+
+    def test_missing_path_and_outside_the_repo(self):
+        with self.assertRaisesRegex(CmfError, "no such file"):
+            self.add("nope.h5")
+        outside = Path(self.td.name) / "outside.h5"
+        outside.write_text("x")
+        with self.assertRaisesRegex(CmfError, "outside the repository"):
+            self.add(str(outside))
+
+    def test_absolute_path_through_a_symlinked_directory(self):
+        link = Path(self.td.name) / "via"
+        link.symlink_to(self.r)
+        (self.r / "real.h5").write_bytes(b"x" * 10)
+        W.add(link, [str(link / "real.h5")], say=self.said.append)
+        self.assertIn("real.h5.dvc", self.staged())
+
+    def test_root_and_bookkeeping_are_refused(self):
+        with self.assertRaisesRegex(CmfError, "repository itself"):
+            self.add(".")
+        for p in (".git", ".dvc/config"):
+            with self.assertRaisesRegex(CmfError, "bookkeeping"):
+                self.add(p)
+
+    def test_file_inside_a_data_directory_records_the_directory(self):
+        r = make_repo(Path(self.td.name) / "dd", files={"a.txt": "a\n"}, dirs={"data": {"x": "x\n"}})
+        (r / "data" / "c.bin").write_bytes(b"c")
+        W.add(r, ["data/c.bin"], say=self.said.append)
+        self.assertIn("data.dvc", sh(["git", "diff", "--cached", "--name-only"], r).split())
+        self.assertTrue(any("inside the data directory data" in m for m in self.said))
+
+    def test_failed_dvc_add_puts_the_file_back_in_git(self):
+        (self.r / "keep.txt").write_text("k\n")
+        sh(["git", "add", "keep.txt"], self.r)
+        sh(["git", "commit", "-q", "-m", "k"], self.r)
+        real = W.run
+
+        def failing(args, cwd, **kw):
+            if args[:2] == ["dvc", "add"]:
+                return real(["false"], cwd, check=False)
+            return real(args, cwd, **kw)
+        from unittest import mock
+        with mock.patch.object(W, "run", failing):
+            with self.assertRaises(CmfError):
+                self.add("keep.txt")
+        self.assertEqual(sh(["git", "ls-files", "keep.txt"], self.r).strip(), "keep.txt")
+        self.assertEqual(sh(["git", "status", "--porcelain", "keep.txt"], self.r), "")
+
+
+@needs_tools
+class TestStatus(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.t = Path(self.td.name)
+        self.r = make_repo(self.t / "r", files={"a.txt": "a\n", "b.txt": "b\n"})
+
+    def test_clean(self):
+        st = W.status(self.r)
+        self.assertEqual(st.branch, "main")
+        self.assertIsNone(st.upstream)
+        self.assertIn("Nothing to commit", W.render(st))
+
+    def test_data_changed_missing_and_recorded(self):
+        (self.r / "a.txt").write_text("changed\n")
+        (self.r / "b.txt").unlink()
+        (self.r / "new.h5").write_bytes(b"x" * 10)
+        W.add(self.r, ["new.h5"], say=quiet)
+        st = W.status(self.r)
+        self.assertEqual(st.data_changed, ["a.txt"])
+        self.assertEqual(st.data_missing, ["b.txt"])
+        self.assertEqual(st.data_recorded, ["new.h5"])
+        text = W.render(st)
+        self.assertIn("changed:", text)
+        self.assertIn("fdp commit", text)
+        self.assertIn("fdp pull", text)
+
+    def test_code_and_probably_data(self):
+        (self.r / "fit.py").write_text("x = 1\n")
+        sh(["git", "add", "fit.py"], self.r)
+        sh(["git", "commit", "-q", "-m", "code"], self.r)
+        (self.r / "fit.py").write_text("x = 2\n")
+        (self.r / "notes.md").write_text("n\n")
+        (self.r / "scan.h5").write_bytes(b"x" * 200_000)
+        st = W.status(self.r)
+        self.assertEqual(st.code_modified, ["fit.py"])
+        self.assertEqual(st.code_untracked, ["notes.md"])
+        self.assertEqual([p for p, _ in st.probably_data], ["scan.h5"])
+        self.assertIn("fdp add scan.h5", W.render(st))
+
+    def test_untracked_directory_of_data(self):
+        (self.r / "plots").mkdir()
+        (self.r / "plots" / "p.npy").write_bytes(b"x" * 200_000)
+        st = W.status(self.r)
+        self.assertEqual([p for p, _ in st.probably_data], ["plots/"])
+
+    def test_threshold_from_git_config(self):
+        (self.r / "log.txt").write_text("x" * 3_000_000)
+        self.assertEqual(W.status(self.r).code_untracked, ["log.txt"])
+        sh(["git", "config", "fdp.largeFile", "1M"], self.r)
+        self.assertEqual([p for p, _ in W.status(self.r).probably_data], ["log.txt"])
+
+    def test_ahead_of_upstream(self):
+        bare = self.t / "hub.git"
+        sh(["git", "init", "-q", "--bare", str(bare)], self.t)
+        sh(["git", "remote", "add", "origin", str(bare)], self.r)
+        sh(["git", "push", "-q", "-u", "origin", "main"], self.r)
+        sh(["git", "commit", "-q", "--allow-empty", "-m", "e"], self.r)
+        st = W.status(self.r)
+        self.assertEqual((st.upstream, st.ahead), ("origin/main", 1))
+        self.assertIn("1 commit ahead of origin/main", W.render(st))
+
+    def test_share_origin_and_pending(self):
+        sh(["git", "config", "fdp.share", "alice/hl-fit"], self.r)
+        sh(["git", "config", "fdp.shareversion", "20261207T030938Z-5ad8b26"], self.r)
+        sh(["git", "config", "fdp-pending.hl-fit.c" + "0" * 40, "rid"], self.r)
+        text = W.render(W.status(self.r))
+        self.assertIn("Cloned from share alice/hl-fit at 20261207T030938Z-5ad8b26", text)
+        self.assertIn("Share pending: hl-fit", text)
+
+    def test_fdp_added_gitignore_is_staged_not_a_hint(self):
+        (self.r / "d").mkdir()
+        (self.r / "d" / "big.h5").write_bytes(b"x" * 10)
+        W.add(self.r, ["d/big.h5"], say=quiet)
+        st = W.status(self.r)
+        self.assertEqual((st.code_staged, st.code_modified), (["d/.gitignore"], []))
+        self.assertNotIn("git add d/.gitignore", W.render(st))
+
+    def test_deleted_dvc_file_is_removed_data(self):
+        sh(["git", "rm", "-q", "a.txt.dvc"], self.r)
+        st = W.status(self.r)
+        self.assertEqual((st.data_removed, st.data_recorded), (["a.txt"], []))
+        self.assertIn("removed:", W.render(st))
+
+    def test_deleted_code_file(self):
+        (self.r / "run.py").write_text("x\n")
+        sh(["git", "add", "run.py"], self.r)
+        sh(["git", "commit", "-q", "-m", "r"], self.r)
+        (self.r / "run.py").unlink()
+        st = W.status(self.r)
+        self.assertEqual(st.code_deleted, ["run.py"])
+        self.assertIn("git rm run.py", W.render(st))
+
+    def test_hint_paths_are_quoted(self):
+        (self.r / "my scan.h5").write_bytes(b"x" * 200_000)
+        self.assertIn("fdp add 'my scan.h5'", W.render(W.status(self.r)))
+
+    def test_missing_dvc_is_a_clean_error(self):
+        from unittest import mock
+        with mock.patch.dict("os.environ", {"PATH": "/nonexistent"}):
+            with self.assertRaisesRegex(CmfError, "not installed or not on PATH"):
+                W.status(self.r)
+
+    def test_dvc_init_files_are_not_code(self):
+        d = self.t / "fresh2"
+        d.mkdir()
+        W.init(d, SESSION, say=quiet)
+        st = W.status(d)
+        self.assertEqual((st.code_staged, st.code_modified, st.code_untracked), ([], [], []))
+
+    def test_short(self):
+        (self.r / "a.txt").write_text("changed\n")
+        (self.r / "notes.md").write_text("n\n")
+        lines = W.render(W.status(self.r), short=True).splitlines()
+        self.assertIn("DM a.txt", lines)
+        self.assertIn("?? notes.md", lines)
+
+    def test_fresh_repo_without_commits(self):
+        d = self.t / "fresh"
+        d.mkdir()
+        W.init(d, SESSION, say=quiet)
+        st = W.status(d)
+        self.assertIsNone(st.ahead)
+        W.render(st)                       # must not raise
+
+
+@needs_tools
+class TestCommit(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.r = make_repo(Path(self.td.name) / "r", files={"a.txt": "a\n"})
+        self.head = sh(["git", "rev-parse", "HEAD"], self.r)
+
+    def commit(self, msg="m", **kw):
+        W.commit(self.r, msg, say=quiet, **kw)
+
+    def committed(self):
+        return sh(["git", "show", "--name-only", "--format=", "HEAD"], self.r).split()
+
+    def test_changed_data_is_recorded_and_committed(self):
+        (self.r / "a.txt").write_text("changed\n")
+        self.commit()
+        self.assertEqual(self.committed(), ["a.txt.dvc"])
+        self.assertEqual(W.status(self.r).data_changed, [])
+
+    def test_added_data_and_staged_code(self):
+        (self.r / "fit.h5").write_bytes(b"x" * 10)
+        W.add(self.r, ["fit.h5"], say=quiet)
+        (self.r / "run.py").write_text("print(1)\n")
+        sh(["git", "add", "run.py"], self.r)
+        self.commit()
+        self.assertEqual(sorted(self.committed()), [".gitignore", "fit.h5.dvc", "run.py"])
+
+    def test_not_all_modified_files_by_default(self):
+        (self.r / "run.py").write_text("v1\n")
+        sh(["git", "add", "run.py"], self.r)
+        sh(["git", "commit", "-q", "-m", "c"], self.r)
+        (self.r / "run.py").write_text("v2\n")
+        (self.r / "a.txt").write_text("changed\n")
+        self.commit()
+        self.assertEqual(self.committed(), ["a.txt.dvc"])
+        self.assertIn("run.py", W.status(self.r).code_modified)
+        (self.r / "a.txt").write_text("again\n")
+        self.commit(all_=True)
+        self.assertEqual(sorted(self.committed()), ["a.txt.dvc", "run.py"])
+
+    def test_paths_limit_the_commit(self):
+        (self.r / "b.txt").write_text("b\n")
+        W.add(self.r, ["b.txt"], say=quiet)
+        sh(["git", "commit", "-q", "-m", "b"], self.r)
+        (self.r / "a.txt").write_text("changed\n")
+        (self.r / "b.txt").write_text("changed\n")
+        self.commit(paths=["a.txt"])
+        self.assertEqual(self.committed(), ["a.txt.dvc"])
+        self.assertEqual(W.status(self.r).data_changed, ["b.txt"])
+
+    def test_data_guard_refuses_and_allow_in_git(self):
+        (self.r / "scan.h5").write_bytes(b"x" * 200_000)
+        sh(["git", "add", "scan.h5"], self.r)
+        with self.assertRaisesRegex(CmfError, r"scan\.h5 \(\.h5 file.*fdp add scan\.h5.*--allow-in-git"):
+            self.commit()
+        self.assertEqual(sh(["git", "rev-parse", "HEAD"], self.r), self.head)
+        self.commit(allow_in_git=True)
+        self.assertEqual(self.committed(), ["scan.h5"])
+
+    def test_data_guard_sees_what_a_would_take(self):
+        (self.r / "blob.bin").write_bytes(b"\0" * 10)
+        sh(["git", "add", "blob.bin"], self.r)
+        sh(["git", "commit", "-q", "-m", "small"], self.r)
+        (self.r / "blob.bin").write_bytes(b"\0" * 2_000_000)
+        with self.assertRaisesRegex(CmfError, "no changes added"):
+            self.commit()                              # without -a, blob.bin is not taken
+        (self.r / "a.txt").write_text("changed\n")
+        with self.assertRaisesRegex(CmfError, "blob.bin"):
+            self.commit(all_=True)
+
+    def test_data_guard_sees_a_directory_path_and_renames(self):
+        (self.r / "src").mkdir()
+        (self.r / "src" / "t.csv").write_text("x\n")
+        sh(["git", "add", "src"], self.r)
+        sh(["git", "commit", "-q", "-m", "s"], self.r)
+        (self.r / "src" / "t.csv").write_text("x" * 200_000)
+        with self.assertRaisesRegex(CmfError, "src/t.csv"):
+            self.commit(paths=["src"])
+        sh(["git", "checkout", "-q", "--", "src"], self.r)
+        (self.r / "big.csv").write_text("y" * 200_000)
+        sh(["git", "add", "big.csv"], self.r)
+        self.commit(allow_in_git=True)
+        sh(["git", "mv", "big.csv", "big2.csv"], self.r)
+        with self.assertRaisesRegex(CmfError, "big2.csv"):
+            self.commit()
+
+    def test_unknown_path_is_refused_before_anything_changes(self):
+        (self.r / "a.txt").write_text("changed\n")
+        with self.assertRaisesRegex(CmfError, "neither in git nor data"):
+            self.commit(paths=["nope.py"])
+        self.assertEqual(W.status(self.r).data_changed, ["a.txt"])
+        self.assertEqual(sh(["git", "diff", "--cached", "--name-only"], self.r), "")
+
+    def test_path_inside_a_data_directory_commits_that_directory(self):
+        r = make_repo(Path(self.td.name) / "d", files={"a.txt": "a\n"}, dirs={"data": {"x": "x\n"}})
+        (r / "data" / "x").write_text("changed\n")
+        W.commit(r, "m", paths=["data/x"], say=quiet)
+        self.assertEqual(sh(["git", "show", "--name-only", "--format=", "HEAD"], r).split(),
+                         ["data.dvc"])
+
+    def test_token_check_with_paths_looks_only_at_them(self):
+        (self.r / "notes.md").write_text(f"{READ}\n")
+        sh(["git", "add", "notes.md"], self.r)
+        sh(["git", "commit", "-q", "--no-verify", "-m", "n"], self.r)
+        (self.r / "notes.md").write_text(f"{READ}\n{READ}\n")      # unrelated, unstaged
+        (self.r / "a.txt").write_text("changed\n")
+        self.commit(paths=["a.txt"])
+        self.assertEqual(self.committed(), ["a.txt.dvc"])
+
+    def test_data_guard_checks_the_staged_copy(self):
+        big = b"\0" * (2 * 1024 * 1024)
+        (self.r / "gone.bin").write_bytes(big)
+        sh(["git", "add", "gone.bin"], self.r)
+        (self.r / "gone.bin").unlink()                 # deleted on disk, still staged
+        with self.assertRaisesRegex(CmfError, "gone.bin"):
+            self.commit()
+        sh(["git", "rm", "-q", "--cached", "gone.bin"], self.r)
+        (self.r / "swap.bin").write_bytes(big)
+        sh(["git", "add", "swap.bin"], self.r)
+        (self.r / "swap.bin").write_text("small now\n")   # overwritten on disk, big staged
+        with self.assertRaisesRegex(CmfError, "swap.bin"):
+            self.commit()
+        self.assertEqual(sh(["git", "rev-parse", "HEAD"], self.r), self.head)
+
+    def test_token_guard(self):
+        (self.r / "notes.md").write_text(f"{READ}\n")
+        sh(["git", "add", "notes.md"], self.r)
+        with self.assertRaisesRegex(CmfError, "JWT-shaped.*notes.md"):
+            self.commit()
+        self.assertEqual(sh(["git", "rev-parse", "HEAD"], self.r), self.head)
+
+    def test_nothing_to_commit(self):
+        with self.assertRaisesRegex(CmfError, "nothing to commit"):
+            self.commit()
+
+
+if __name__ == "__main__":
+    unittest.main()

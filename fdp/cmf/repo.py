@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -10,10 +11,14 @@ from .session import hide_tokens
 
 SHARE_KEY = "fdp.share"            # <login>/<name> a clone came from
 VERSION_KEY = "fdp.shareversion"   # the version it is at
+JWT_B = re.compile(rb"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
 
 
 def run(args, cwd, *, check=True):
-    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    try:
+        r = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    except FileNotFoundError:
+        raise CmfError(f"`{args[0]}` is not installed or not on PATH") from None
     if check and r.returncode != 0:
         msg = hide_tokens((r.stderr or r.stdout).strip())
         raise CmfError(f"`{hide_tokens(' '.join(args))}` failed: {msg}")
@@ -98,3 +103,32 @@ def config_set(repo, key, value) -> None:
 
 def config_unset(repo, key) -> None:
     run(["git", "config", "--local", "--unset", key], repo, check=False)
+
+
+def jwt_in_diff(repo, worktree=False, paths=()) -> "list[str]":
+    """Paths whose staged changes (with worktree, also unstaged ones) add a
+    JWT-shaped string, or whose names hold one; only under paths, if given. Binary diffs are not looked
+    into; share's history scan still is."""
+    hits = set()
+    for cached in ([True, False] if worktree else [True]):
+        base = ["git", "--literal-pathspecs", "diff"] + (["--cached"] if cached else [])
+        limit = ["--", *paths] if paths else []
+        names = subprocess.run(base + ["--name-only", "-z", *limit], cwd=repo,
+                               capture_output=True, check=True).stdout.split(b"\0")
+        for name in filter(None, names):
+            path = name.decode("utf-8", "surrogateescape")
+            if JWT_B.search(name):
+                hits.add(path)
+                continue
+            out = subprocess.run(base + ["--no-color", "--no-ext-diff", "-U0", "--", path],
+                                 cwd=repo, capture_output=True, check=True).stdout
+            in_hunk = False          # a "+++" before the first @@ is a header, after it content
+            for line in out.split(b"\n"):
+                if line.startswith(b"diff --git "):
+                    in_hunk = False
+                elif line.startswith(b"@@"):
+                    in_hunk = True
+                elif in_hunk and line.startswith(b"+") and JWT_B.search(line):
+                    hits.add(path)
+                    break
+    return sorted(hits)

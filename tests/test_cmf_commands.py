@@ -76,6 +76,16 @@ class TestCommands(unittest.TestCase):
             fn(args, cwd=cwd)
         return out.getvalue()
 
+    def test_push_warns_about_changed_data_and_still_pushes(self):
+        (self.src / "a.txt").write_text("changed, not committed\n")
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            self._run(C.do_push, self.src)
+        self.assertIn("a.txt changed since your last commit", err.getvalue())
+        self.assertIn("fdp commit", err.getvalue())
+        self.assertEqual(sh(["git", "rev-parse", "main"], self.bare),
+                         sh(["git", "rev-parse", "HEAD"], self.src))
+
     def test_push_uploads_data_then_git_pushes(self):
         (self.src / "b.txt").write_text("b\n")
         sh(["dvc", "add", "-q", "b.txt"], self.src)
@@ -179,6 +189,29 @@ class TestCliWiring(unittest.TestCase):
             if verb in handlers:
                 self.assertIs(args.func.__wrapped__, handlers[verb])
         self.assertIs(parser.parse_args(["token"]).func, C.do_token)
+
+    def test_worktree_verbs(self):
+        parser = cli.build_parser()
+        a = parser.parse_args(["init"])
+        self.assertIs(a.needs_env, False)
+        a = parser.parse_args(["add", "x.h5", "y"])
+        self.assertEqual(a.paths, ["x.h5", "y"])
+        a = parser.parse_args(["status", "--short"])
+        self.assertTrue(a.short)
+        a = parser.parse_args(["commit", "-m", "msg", "-a", "--allow-in-git", "p"])
+        self.assertEqual((a.message, a.all, a.allow_in_git, a.paths), ("msg", True, True, ["p"]))
+        with self.assertRaises(SystemExit):
+            parser.parse_args(["commit"])                      # -m is required
+        self.assertFalse(parser.parse_args(["commit", "-m", "x"]).all)
+
+    @needs_tools
+    def test_status_handler_prints(self):
+        with tempfile.TemporaryDirectory() as td:
+            r = make_repo(Path(td) / "r", files={"a.txt": "a\n"})
+            out = io.StringIO()
+            with redirect_stdout(out):
+                C.do_status(SimpleNamespace(device=None, short=False), cwd=r)
+            self.assertIn("Nothing to commit", out.getvalue())
 
     def test_cmf_spelling_still_works(self):
         parser = cli.build_parser()

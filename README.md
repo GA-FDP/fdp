@@ -11,25 +11,36 @@ then `$BEARER_TOKEN`, then the managed cache, then the legacy `~/.fdp/token`.
 
 ## Versioning and sharing data
 
-In a git + DVC repo (a `cmf init` repo works too):
+fdp versions data next to your code in git, and shares both with DIII-D. Code
+goes through git as usual; data goes through `fdp add`. (Under the hood the data
+is tracked with DVC; you don't need to know it.)
 
 ```bash
-fdp push              # upload the data, then git push
-fdp pull              # git pull, then the data
-fdp clone <git-url | login/name[/version]> [dir]
-fdp share [name]      # publish this commit, permanently, to DIII-D
+fdp init                  # in your project: sets up git and data tracking
+fdp add data/ results/fit.h5   # track as data (large or binary files)
+git add analysis.py       # code, as usual
+fdp status                # what changed, code and data, and what to run next
+fdp commit -m "first fit" # git commit, plus your data (never -a unless you ask)
+fdp push                  # upload the data, then git push
+fdp share hl-fit          # publish this commit, permanently, to DIII-D
+fdp clone alice/hl-fit    # someone else's share, code and data
+fdp pull                  # newer commits (or the share's newest version) and their data
 fdp shares [login] [--all]
 ```
+
+`fdp commit` refuses to put a file that looks like data (10 MB or more, a data
+file type such as HDF5 or Parquet over 100 KB, or a binary over 1 MB) into git:
+git history is permanent and every share carries it. `fdp add` it instead, or
+pass `--allow-in-git`. Change the size limit per repo with
+`git config fdp.largeFile 50M`.
 
 `push` and `share` write, so they need the write tokens from `fdp login
 --write`. Data goes to the device's append-only CMF store (d3d:
 `/fdp-d3d/cmf/store`). Everything there, and every share, is readable by all
-DIII-D members, and a share is permanent. A share carries the commit's full
-git history. A share usually takes a few minutes to go through; `share` can
-be interrupted and run again. The git remote can be anywhere,
-GitHub included. No token is ever written into your repo: `.dvc/config.local`
-gets a DVC remote named `fdp` that asks `fdp token` for one when DVC needs
-it, so plain `dvc pull -r fdp` works too.
+DIII-D members, and a share is permanent. A share usually takes a few minutes;
+`share` can be interrupted and run again. The git remote can be anywhere, GitHub
+included. No token is ever written into your repo. DVC pipelines (`dvc repro`)
+work alongside; `fdp commit`, `push`, `pull` and `share` carry their outputs.
 
 ## Devices
 
