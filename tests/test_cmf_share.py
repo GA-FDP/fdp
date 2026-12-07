@@ -1,3 +1,6 @@
+import importlib
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -195,8 +198,9 @@ class TestShare(unittest.TestCase):
 
     def test_old_cmfshare_gets_a_hint(self):
         self.origin.v1_only = True
-        with self.assertRaisesRegex(CmfError, "cmfshare 0.3.0"):
+        with self.assertRaisesRegex(CmfError, "cmfshare 0.3.0") as cm:
             self._share(meta={"title": "HL fits"})
+        self.assertIn("schema must be share-request-1", str(cm.exception))   # server's text kept
 
     def test_uploaded_skips_the_upload(self):
         self._share(uploaded=True)
@@ -222,17 +226,127 @@ class TestShare(unittest.TestCase):
             self._share(meta={"tag": "v1"})
         msg = str(cm.exception)
         (version,) = [v.name for v in self.origin.path("/users/alice/hl-transitions").iterdir()]
-        self.assertIn("was published", msg)
-        self.assertIn(version, msg)
-        self.assertIn("tag v1", msg)
+        addr = f"users/alice/hl-transitions/{version}"
+        self.assertTrue(msg.startswith(f"shared as {addr}, but tag v1"), msg)   # server leads
+        self.assertEqual(msg.count(version), 2)           # the server's text + the clone hint
+        self.assertIn("published and permanent", msg)
+        self.assertIn(f"fdp clone alice/hl-transitions/{version}", msg)
         self.assertIsNone(config_get(self.r, SH.pending_key(
             "hl-transitions", sh(["git", "rev-parse", "HEAD"], self.r).strip())))
+
+    def test_resume_with_different_metadata_is_refused(self):
+        self.origin.result_after = 1
+        self.assertIsNone(self._share(meta={"title": "A"}, wait=False))
+        with self.assertRaisesRegex(CmfError, "hl-transitions with different metadata"):
+            self._share(meta={"title": "B"})
+        with self.assertRaisesRegex(CmfError, "different metadata"):
+            self._share()
+        self.assertEqual(self._share(meta={"title": "A"})["status"], "ok")
+        puts = [r for r in self.origin.requests
+                if r[0] == "PUT" and (r[1] or "").endswith("/request.yaml")]
+        self.assertEqual(len(puts), 1)
+        self.assertEqual(self.origin.last_request["title"], "A")
+
+    def test_resume_of_a_bare_pending_id(self):
+        # fdp before 0.16 stored only the request id; that means no metadata.
+        self.origin.result_after = 1
+        self.assertIsNone(self._share(wait=False))
+        key = SH.pending_key("hl-transitions", sh(["git", "rev-parse", "HEAD"], self.r).strip())
+        rid = next(self.origin.path("/users/alice/.requests").iterdir()).name
+        sh(["git", "config", "--local", key, rid], self.r)
+        with self.assertRaisesRegex(CmfError, "different metadata"):
+            self._share(meta={"title": "A"})
+        self.assertEqual(self._share()["status"], "ok")
 
     def test_request_size_counts_metadata(self):
         paths = [("p%03d/" % i) + "x" * 200 for i in range(290)]   # distinct: no dedup
         self.assertEqual(len(SH.check_paths("n", "0" * 40, paths)), 290)
         with self.assertRaisesRegex(CmfError, "64 KiB"):
             SH.check_paths("n", "0" * 40, paths, meta={"description": "d" * 8000})
+
+
+# (value, accepted by cmfshare 0.3.0) per share-request-2 key
+LONG_OK = "https://github.com/" + "x" * 493           # 512 characters
+META_CASES = {
+    "title": [
+        ("HL fits", True), ("Caf\u00e9\u00a0fits", True), ("\U0001F469\u200d\U0001F52C study", True),
+        ("soft\u00adhyphen", True), ("x" * 200, True), ("\u00e9" * 200, True),
+        (" padded ", False), ("padded ", False), ("\u00a0padded", False), ("", False),
+        ("x" * 201, False), ("a\nb", False), ("a\tb", False), ("a\rb", False),
+        ("a\x00b", False), ("a\x7fb", False), ("a\x85b", False), ("a\u2028b", False),
+        ("a\u2029b", False), ("a\u202eb", False), ("a\u2066b", False), ("a\udc80b", False),
+        (5, False),
+    ],
+    "description": [
+        ("Fits.", True), ("line 1\nline 2\tx", True), (" leading space is fine ", True),
+        ("Caf\u00e9\u00a0\U0001F469\u200d\U0001F52C", True), ("d" * 8192, True),
+        ("\u00e9" * 4096, True), ("", False), (" \n\t", False), ("d" * 8193, False),
+        ("\u00e9" * 4097, False), ("a\x00b", False), ("a\u202eb", False), ("a\rb", False),
+        ("a\x0bb", False), ("a\u2028b", False), ("a\udc80b", False), (["x"], False),
+    ],
+    "upstream": [
+        ("https://github.com/ga-fdp/x.git", True), ("https://github.com", True),
+        ("https://github.com:443/x", True), ("https://github.com/x?q=1&r=a_b#f", True),
+        ("https://git.example.org:65535/", True), (LONG_OK, True),
+        (LONG_OK + "x", False), ("https://u:tok@github.com/x", False), ("http://x", False),
+        ("HTTPS://github.com/x", False), ("https://github.com:0/x", False),
+        ("https://github.com:65536/x", False), ("https://github.com:123456/x", False),
+        ("https://github.com/a b", False), ('https://github.com/a"b', False),
+        ("https://github.com/a<b", False), ("https://github.com/a`b", False),
+        ("https://github.com/a\\b", False), ("https://my_host/x", False),
+        ("https://b\u00fccher.de/x", False), ("https://[::1]:8443/x", False),
+        ("https://github.com/x\n", False), ("", False), (None, True),
+    ],
+    "tag": [
+        ("paper-v1", True), ("v1.0_a", True), ("0", True), ("x" * 64, True),
+        ("Paper", False), ("tags", False), ("x" * 65, False), ("-x", False), (".x", False),
+        ("20261203T000000Z-abcdef0", False), ("v1\n", False), ("", False), (1, False),
+    ],
+    "source": [("folder", True), ("repo", False), ("Folder", False), ("", False)],
+}
+
+
+def client_accepts(key, value) -> bool:
+    try:
+        SH.check_meta({key: value})
+    except CmfError:
+        return False
+    return True
+
+
+class TestMetaRules(unittest.TestCase):
+    def test_table(self):
+        for key, cases in META_CASES.items():
+            for value, ok in cases:
+                with self.subTest(key=key, value=value):
+                    self.assertEqual(client_accepts(key, value), ok)
+
+    def test_lone_surrogate_is_not_utf8(self):
+        for key in ("title", "description"):
+            with self.assertRaisesRegex(CmfError, "not valid UTF-8"):
+                SH.check_meta({key: "fits \udcc3"})
+
+    def test_none_values_are_dropped(self):
+        self.assertEqual(SH.check_meta({"title": "t", "upstream": None}), {"title": "t"})
+
+    def test_unknown_key(self):
+        with self.assertRaisesRegex(CmfError, "unknown share metadata"):
+            SH.check_meta({"colour": "red"})
+
+    @unittest.skipUnless(os.environ.get("CMFSHARE_SRC"), "CMFSHARE_SRC not set")
+    def test_matches_the_server(self):
+        sys.path.insert(0, os.environ["CMFSHARE_SRC"])
+        try:
+            req = importlib.import_module("cmfshare.request")
+        finally:
+            sys.path.pop(0)
+        for key, cases in META_CASES.items():
+            for value, _ in cases:
+                if value is None:
+                    continue                  # the client drops None; it is never sent
+                with self.subTest(key=key, value=value):
+                    self.assertEqual(client_accepts(key, value),
+                                     req._v2_errors({key: value}) == [])
 
 
 @needs_tools
@@ -253,6 +367,15 @@ class TestUpstreamUrl(unittest.TestCase):
         self.assertIsNone(self._url("/local/path/repo"))
         self.assertIsNone(self._url("ssh://git@example.org/x"))
         self.assertIsNone(self._url(None))
+
+    def test_only_what_the_server_accepts(self):
+        for remote in ("https://github.com/a/b c", "https://[::1]:8443/x",
+                       "https://b\u00fccher.de/x", "https://github.com/" + "x" * 600,
+                       "https://my_host/x", 'https://github.com/a"b', "https://github.com:0/x"):
+            with self.subTest(remote=remote):
+                self.assertIsNone(self._url(remote))
+        self.assertEqual(self._url("https://tok@github.com:8443/a/b"),
+                         "https://github.com:8443/a/b")
 
 
 if __name__ == "__main__":

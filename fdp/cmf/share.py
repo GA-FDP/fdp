@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import subprocess
 import tempfile
 import threading
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -15,7 +17,6 @@ import yaml
 
 from . import CmfError
 from .http import put_file, request
-from .index import VERSION_RE
 from .objects import head_objects
 from .repo import (JWT_B, config_get, config_set, config_unset, edited_code, head, run,
                    tracked_dirty)
@@ -27,8 +28,15 @@ MAX_REQUEST_BYTES = 64 * 1024
 MAX_PATHS = 1000
 
 META_KEYS = ("title", "description", "upstream", "tag", "source")   # share-request-2
+# Ported from cmfshare request.py (and layout.py VERSION_RE); keep in sync.
 MAX_TITLE = 200
-MAX_DESCRIPTION = 8192
+MAX_DESCRIPTION = 8192          # bytes, UTF-8
+MAX_UPSTREAM = 512
+SOURCES = ("folder",)
+RESERVED_TAGS = {"tags"}
+VERSION_SHAPE_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{7}\Z")
+# https (lowercase), a plain host (no user info), optional port, printable ASCII path minus the characters " < > \ and backtick
+UPSTREAM_RE = re.compile(r"^https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[\x21\x23-\x3b\x3d\x3f-\x5b\x5d-\x5f\x61-\x7e]*)?\Z")
 OLD_CMFSHARE = ("the origin runs a cmfshare that cannot record a title, description, "
                 "upstream or tag (that needs cmfshare 0.3.0 or newer); ask the origin "
                 "admins to upgrade it, or "
@@ -54,35 +62,87 @@ def _safe_relpath(p) -> str:
     return p
 
 
+# --- cmfshare request.py: _bad_char, _text_ok, _title_ok, _description_ok,
+# _upstream_ok, _tag_ok (keep in sync) ---
+def _bad_char(c: str) -> bool:
+    """Control, surrogate, line/paragraph separator, or bidi override."""
+    return (unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp")
+            or "\u202a" <= c <= "\u202e" or "\u2066" <= c <= "\u2069")
+
+
+def _text_ok(s: str, allowed: str = "") -> bool:
+    return not any(_bad_char(c) and c not in allowed for c in s)
+
+
+def _title_ok(t) -> bool:
+    return (isinstance(t, str) and 0 < len(t) <= MAX_TITLE
+            and t.strip() == t and _text_ok(t))
+
+
+def _description_ok(d) -> bool:
+    if not (isinstance(d, str) and d.strip() and _text_ok(d, "\n\t")):
+        return False
+    try:
+        return len(d.encode("utf-8")) <= MAX_DESCRIPTION
+    except UnicodeEncodeError:
+        return False
+
+
+def _upstream_ok(u) -> bool:
+    # the scheme must be lowercase https (the regex is case-sensitive)
+    if not (isinstance(u, str) and len(u) <= MAX_UPSTREAM and UPSTREAM_RE.match(u)):
+        return False
+    port = u.split("/", 3)[2].partition(":")[2]
+    return not port or 1 <= int(port) <= 65535
+
+
+def _tag_ok(t) -> bool:
+    return (isinstance(t, str) and bool(NAME_RE.fullmatch(t))
+            and not VERSION_SHAPE_RE.match(t) and t not in RESERVED_TAGS)
+# --- end of the cmfshare port ---
+
+
 def check_tag(tag: str) -> str:
-    if not (isinstance(tag, str) and NAME_RE.fullmatch(tag)
-            and not VERSION_RE.match(tag) and tag != "tags"):
+    if not _tag_ok(tag):
         raise CmfError(f"bad tag {tag!r}: lower-case letters, digits, '.', '_', '-' "
-                       "(at most 64), and not shaped like a version")
+                       '(at most 64), not shaped like a version, and not "tags"')
     return tag
 
 
+def _surrogates(s) -> bool:
+    return isinstance(s, str) and any("\ud800" <= c <= "\udfff" for c in s)
+
+
 def check_meta(meta) -> dict:
+    """Refuse, before anything is uploaded, what cmfshare would refuse."""
     meta = {k: v for k, v in (meta or {}).items() if v is not None}
     unknown = set(meta) - set(META_KEYS)
     if unknown:
         raise CmfError(f"unknown share metadata: {sorted(unknown)}")
-    t = meta.get("title")
-    if t is not None and not (isinstance(t, str) and 0 < len(t) <= MAX_TITLE
-                              and t.isprintable()):
-        raise CmfError(f"the title must be 1–{MAX_TITLE} characters on one line")
-    d = meta.get("description")
-    if d is not None and not (isinstance(d, str) and d.strip()
-                              and len(d.encode("utf-8")) <= MAX_DESCRIPTION):
-        raise CmfError(f"the description must be non-empty and at most {MAX_DESCRIPTION} bytes")
+    for key in ("title", "description"):
+        if _surrogates(meta.get(key)):
+            raise CmfError(f"the {key} is not valid UTF-8")
+    if "title" in meta and not _title_ok(meta["title"]):
+        raise CmfError(f"the title must be 1–{MAX_TITLE} characters on one line, with no "
+                       "leading or trailing space and no control or bidi characters")
+    if "description" in meta and not _description_ok(meta["description"]):
+        raise CmfError(f"the description must be non-empty text of at most {MAX_DESCRIPTION} "
+                       "bytes, with no control characters other than newline and tab, "
+                       "and no bidi characters")
+    if "upstream" in meta and not _upstream_ok(meta["upstream"]):
+        raise CmfError("upstream must be an https:// URL with a plain ASCII host, no user "
+                       f"info, and at most {MAX_UPSTREAM} characters")
     if "tag" in meta:
         check_tag(meta["tag"])
+    if "source" in meta and meta["source"] not in SOURCES:
+        raise CmfError(f"source must be one of {list(SOURCES)}")
     return meta
 
 
 def upstream_url(repo) -> "str | None":
     """origin's URL as https with no user info, query or fragment; None if
-    there is no origin or it is not reachable over https."""
+    there is no origin, it is not reachable over https, or cmfshare would
+    refuse the result as an upstream."""
     r = run(["git", "remote", "get-url", "origin"], repo, check=False)
     url = r.stdout.strip() if r.returncode == 0 else ""
     if url.startswith("git@github.com:"):
@@ -94,8 +154,9 @@ def upstream_url(repo) -> "str | None":
         return None
     if p.scheme != "https" or not p.hostname:
         return None
-    host = p.hostname + (f":{port}" if port else "")
-    return urlunsplit(("https", host, p.path, "", ""))
+    host = p.hostname + (f":{port}" if port is not None else "")
+    out = urlunsplit(("https", host, p.path, "", ""))
+    return out if _upstream_ok(out) else None
 
 
 def _request_doc(name, commit, sha, size, paths, meta=None) -> dict:
@@ -127,6 +188,22 @@ def check_paths(name, commit, paths, meta=None) -> "list[str]":
 def pending_key(name, commit) -> str:
     # git config variable names must start with a letter, hence the "c".
     return f"fdp-pending.{name}.c{commit}"
+
+
+def _pending_value(rid, meta) -> str:
+    return json.dumps({"request": rid, "meta": meta}, sort_keys=True)
+
+
+def _read_pending(value) -> "tuple[str, dict]":
+    """(request id, metadata) of a pending key; fdp before 0.16 stored the
+    bare request id, which had no metadata."""
+    try:
+        doc = json.loads(value)
+    except ValueError:
+        return value, {}
+    if not isinstance(doc, dict):
+        return value, {}
+    return doc.get("request"), doc.get("meta") or {}
 
 
 def scan_history(repo, commit) -> "list[str]":
@@ -207,7 +284,7 @@ def _submit(session, repo, name, commit, paths, login, meta=None) -> str:
                         data=yaml.safe_dump(doc, sort_keys=False).encode())
     if status not in (200, 201, 204):
         raise CmfError(f"uploading the request: HTTP {status}")
-    config_set(repo, pending_key(name, commit), rid)
+    config_set(repo, pending_key(name, commit), _pending_value(rid, meta or {}))
     return rid
 
 
@@ -254,6 +331,14 @@ def share(session, repo, name=None, paths=(), *, meta=None, uploaded=False, wait
     login = session.login()
     read_token = session.read_token()
     rid = config_get(repo, pending_key(name, commit))
+    if rid is not None:
+        rid, pending_meta = _read_pending(rid)
+        if pending_meta != meta:
+            raise CmfError(
+                f"a share of {name} with different metadata is still pending for "
+                f"{commit[:12]} (request {rid}); run `fdp share {name}` with the same "
+                "metadata as before to check on it, and once it has finished, share "
+                "again with the new metadata")
     if rid is None:
         hits = scan_history(repo, commit)
         if hits:
@@ -282,11 +367,11 @@ def share(session, repo, name=None, paths=(), *, meta=None, uploaded=False, wait
     if res.get("status") != "ok":
         errs = res.get("errors") or ["no reason given"]
         if isinstance(res.get("share"), str) and "/" in res["share"]:
-            # cmfshare 0.3.0: the version was published (permanently), then
-            # something after it, such as the tag, failed.
+            # cmfshare 0.3.0 TagError: the version was published (permanently),
+            # then its tag failed; the reason reads "shared as <path>, but ...".
             address = res["share"].split("/", 1)[1]
-            raise CmfError(f"share {res['share']} was published, but: " + "; ".join(errs)
-                           + f"; it is reachable by its version: fdp clone {address}")
+            raise CmfError("; ".join(errs) + "; the share is published and permanent: "
+                           f"fdp clone {address}")
         if meta and any("share-request-1" in e for e in errs):
             raise CmfError("share failed: " + "; ".join(errs) + "; " + OLD_CMFSHARE)
         raise CmfError("share failed: " + "; ".join(errs))

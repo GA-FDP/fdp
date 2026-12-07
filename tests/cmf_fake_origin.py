@@ -85,10 +85,12 @@ class FakeOrigin:
             "outputs": [{"path": "x", "md5": "0" * 32, "size": 3}]}))
         address = f"users/{login}/{req['workflow']}/{version}"
         if getattr(self, "tag_fails_after_publish", False):
-            # cmfshare 0.3.0: the version is published, then the tag file fails
+            # cmfshare 0.3.0 TagError: published, then the tag lost a race
             self._results[rid] = (login, {"schema": "share-result-1", "status": "error",
                                           "share": address,
-                                          "errors": [f"tag {tag}: could not be written"]})
+                                          "errors": [f"shared as {address}, but tag {tag} "
+                                                     "already names version "
+                                                     "20261201T000000Z-0000000"]})
             return
         if tagfile is not None:
             tagfile.parent.mkdir(parents=True, exist_ok=True)
