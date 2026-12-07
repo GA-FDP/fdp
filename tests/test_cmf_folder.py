@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -84,6 +85,45 @@ class TestWalk(unittest.TestCase):
                 F.walk(self.d)
         finally:
             os.chmod(self.d / "a.txt", 0o644)
+
+    def test_fifo_swapped_in_before_hashing_does_not_hang(self):
+        orig = F._scan
+
+        def swap(path, rel):
+            if rel == "a.txt":
+                os.unlink(path)
+                os.mkfifo(path)
+            return orig(path, rel)
+
+        def boom(*_):
+            raise AssertionError("walk hung on a FIFO")
+
+        F._scan = swap
+        old = signal.signal(signal.SIGALRM, boom)
+        signal.alarm(10)
+        try:
+            with self.assertRaisesRegex(CmfError, "a.txt is not a regular file"):
+                F.walk(self.d)
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old)
+            F._scan = orig
+
+    def test_symlink_swapped_in_before_hashing_is_refused(self):
+        orig = F._scan
+
+        def swap(path, rel):
+            if rel == "a.txt":
+                os.unlink(path)
+                os.symlink(self.d / "sub" / "b.txt", path)
+            return orig(path, rel)
+
+        F._scan = swap
+        try:
+            with self.assertRaisesRegex(CmfError, "a.txt is a symlink"):
+                F.walk(self.d)
+        finally:
+            F._scan = orig
 
     def test_top_symlink_is_followed(self):
         link = Path(self.td.name) / "proj"

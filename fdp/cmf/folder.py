@@ -3,6 +3,7 @@ uploaded from where it is; a hidden repo per device and name holds only the
 pointer (data.dvc), so no copy of the folder is made."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -34,10 +35,21 @@ class Entry:
 
 
 def _scan(path: Path, rel: str):
-    """(md5, has a JWT) in one read."""
+    """(md5, has a JWT, fstat) in one read. Opens without following a symlink
+    and without blocking on a FIFO; the stamp comes from the open fd."""
     h, tail, hit = hashlib.md5(), b"", False
     try:
-        with open(path, "rb") as fh:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            raise CmfError(f"{rel} is a symlink; folder shares take regular files only") from None
+        raise CmfError(f"{rel}: cannot read ({e.strerror})") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise CmfError(f"{rel} is not a regular file")
+        with os.fdopen(fd, "rb") as fh:
+            fd = -1
             for chunk in iter(lambda: fh.read(_CHUNK), b""):
                 h.update(chunk)
                 if not hit and (JWT_B.search(chunk)
@@ -46,7 +58,10 @@ def _scan(path: Path, rel: str):
                 tail = chunk[-_OVERLAP:]
     except OSError as e:
         raise CmfError(f"{rel}: cannot read ({e.strerror})") from None
-    return h.hexdigest(), hit
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    return h.hexdigest(), hit, st
 
 
 def _listed(items) -> str:
@@ -89,7 +104,7 @@ def walk(top) -> "list[Entry]":
             raise CmfError(f"{drel}: cannot read directory ({e.strerror})") from None
         for de in children:
             name = de.name
-            rel = de.path[len(str(top)) + 1:]
+            rel = Path(de.path).relative_to(top).as_posix()   # not a slice: top may be /
             if name in _REPO_DIRS:
                 raise CmfError(f"{rel}: the folder contains a repository ({name}); "
                                "a folder share cannot include one")
@@ -110,11 +125,7 @@ def walk(top) -> "list[Entry]":
         raise CmfError(f"{top} has no files to share")
     entries, hits = [], []
     for rel, p in sorted(found):
-        try:
-            before = os.lstat(p)
-        except OSError as e:
-            raise CmfError(f"{rel}: cannot read ({e.strerror})") from None
-        md5, hit = _scan(p, rel)
+        md5, hit, before = _scan(p, rel)
         if hit:
             hits.append(rel)
         entries.append(Entry(rel, p, before.st_size, before.st_mtime_ns, md5,
