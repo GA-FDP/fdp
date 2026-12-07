@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from .session import hide_tokens
 
 SHARE_KEY = "fdp.share"            # <login>/<name> a clone came from
 VERSION_KEY = "fdp.shareversion"   # the version it is at
+JWT_B = re.compile(rb"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
 
 
 def run(args, cwd, *, check=True):
@@ -98,3 +100,22 @@ def config_set(repo, key, value) -> None:
 
 def config_unset(repo, key) -> None:
     run(["git", "config", "--local", "--unset", key], repo, check=False)
+
+
+def jwt_in_diff(repo, worktree=False) -> "list[str]":
+    """Paths whose staged changes (with worktree, also unstaged ones) add a
+    JWT-shaped string. Binary diffs are not looked into; share's history scan
+    still is."""
+    hits = set()
+    cmds = [["git", "diff", "--cached"]] + ([["git", "diff"]] if worktree else [])
+    for cmd in cmds:
+        out = subprocess.run(cmd + ["--no-color", "--no-ext-diff", "-U0"], cwd=repo,
+                             capture_output=True, check=True).stdout
+        path = None
+        for line in out.split(b"\n"):
+            if line.startswith(b"+++ "):
+                path = (line[6:].decode("utf-8", "surrogateescape")
+                        if line.startswith(b"+++ b/") else None)
+            elif line.startswith(b"+") and path and JWT_B.search(line):
+                hits.add(path)
+    return sorted(hits)

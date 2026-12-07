@@ -15,7 +15,7 @@ import yaml
 from . import CmfError
 from .http import put_file, request
 from .objects import head_objects
-from .repo import (config_get, config_set, config_unset, edited_code, head, run,
+from .repo import (JWT_B, config_get, config_set, config_unset, edited_code, head, run,
                    tracked_dirty)
 from .upload import upload
 
@@ -23,7 +23,6 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")   # request.yaml `workflow`
 MAX_BUNDLE = 1 << 30                                   # cmfshare's limits
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_PATHS = 1000
-_JWT_B = re.compile(rb"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
 
 
 def default_name(repo: Path) -> "str | None":
@@ -82,7 +81,7 @@ def scan_history(repo, commit) -> "list[str]":
     for line in lines:
         sha, _, path = line.partition(" ")
         where.setdefault(sha, path)
-        if path and _JWT_B.search(path.encode("utf-8", "surrogateescape")):
+        if path and JWT_B.search(path.encode("utf-8", "surrogateescape")):
             hits.append(f"{sha[:12]} {path} (name)")
     check = subprocess.run(["git", "cat-file", "--batch-check"], cwd=repo, check=True,
                            input="\n".join(where) + "\n", capture_output=True,
@@ -113,7 +112,7 @@ def scan_history(repo, commit) -> "list[str]":
             sha, kind, size = header
             data = proc.stdout.read(int(size))
             proc.stdout.read(1)       # the newline after each object
-            if _JWT_B.search(data):
+            if JWT_B.search(data):
                 sha = sha.decode()
                 hits.append(f"{sha[:12]} {where.get(sha) or kind.decode()}")
         return hits

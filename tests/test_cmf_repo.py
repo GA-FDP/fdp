@@ -78,6 +78,22 @@ class TestRepo(unittest.TestCase):
             R.run(["git", "show", f"HEAD:{READ}"], self.r)
         self.assertNotIn(READ, str(cm.exception))
 
+    def test_jwt_in_staged_diff(self):
+        from cmf_helpers import READ
+        (self.r / "notes.md").write_text(f"token: {READ}\n")
+        self.assertEqual(R.jwt_in_diff(self.r), [])          # not staged yet
+        sh(["git", "add", "notes.md"], self.r)
+        self.assertEqual(R.jwt_in_diff(self.r), ["notes.md"])
+
+    def test_jwt_in_worktree_diff_only_when_asked(self):
+        from cmf_helpers import READ
+        (self.r / ".gitignore").write_text(f"# {READ}\n", encoding="utf-8")
+        sh(["git", "add", ".gitignore"], self.r)
+        sh(["git", "commit", "-q", "-m", "x"], self.r)
+        (self.r / ".gitignore").write_text(f"# {READ}\n# {READ}\n")
+        self.assertEqual(R.jwt_in_diff(self.r), [])
+        self.assertEqual(R.jwt_in_diff(self.r, worktree=True), [".gitignore"])
+
 
 if __name__ == "__main__":
     unittest.main()
