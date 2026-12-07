@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -53,7 +54,63 @@ class TestWalk(unittest.TestCase):
 
     def test_refuses_a_repo(self):
         (self.d / ".git").mkdir()
-        with self.assertRaisesRegex(CmfError, "repo.*fdp share.*inside it"):
+        with self.assertRaisesRegex(CmfError, r"\.git: the folder contains a repository \(\.git\)"):
+            F.walk(self.d)
+
+    def test_refuses_hg(self):
+        (self.d / "sub" / ".hg").mkdir()
+        with self.assertRaisesRegex(CmfError, r"sub/\.hg: the folder contains a repository"):
+            F.walk(self.d)
+
+    def test_refuses_dvcignore_at_any_depth(self):
+        tree(self.d, {"sub/.dvcignore": b"x"})
+        with self.assertRaisesRegex(CmfError, r"sub/\.dvcignore: .dvcignore files cannot"):
+            F.walk(self.d)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_unreadable_dir(self):
+        os.chmod(self.d / "sub", 0)
+        try:
+            with self.assertRaisesRegex(CmfError, "sub: cannot read directory"):
+                F.walk(self.d)
+        finally:
+            os.chmod(self.d / "sub", 0o755)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_unreadable_file(self):
+        os.chmod(self.d / "a.txt", 0)
+        try:
+            with self.assertRaisesRegex(CmfError, "a.txt: cannot read"):
+                F.walk(self.d)
+        finally:
+            os.chmod(self.d / "a.txt", 0o644)
+
+    def test_top_symlink_is_followed(self):
+        link = Path(self.td.name) / "proj"
+        link.symlink_to(self.d)
+        es = F.walk(link)
+        self.assertEqual([e.relpath for e in es], ["a.txt", "empty", "sub/b.txt"])
+
+    def test_long_jwt_across_chunk_boundary(self):
+        tok = jwt(sub="a" * 4500).encode()
+        self.assertGreater(len(tok), 6000)
+        tree(self.d, {"big.txt": b"x" * (F._CHUNK - 3000) + tok})
+        with self.assertRaisesRegex(CmfError, "big.txt"):
+            F.walk(self.d)
+
+    def test_refuses_jwt_shaped_name(self):
+        name = jwt(sub="alice")
+        tree(self.d, {name: b"x"})
+        with self.assertRaisesRegex(CmfError, "JWT-shaped file name"):
+            F.walk(self.d)
+
+    def test_refuses_non_utf8_name(self):
+        try:
+            with open(os.path.join(os.fsencode(self.d), b"bad\xff"), "wb") as fh:
+                fh.write(b"x")
+        except OSError:
+            self.skipTest("filesystem refuses the name")
+        with self.assertRaisesRegex(CmfError, "not valid UTF-8"):
             F.walk(self.d)
 
     def test_refuses_empty(self):
@@ -95,6 +152,52 @@ class TestWalk(unittest.TestCase):
         (self.d / "empty").unlink()
         self.assertEqual(F.changed(es), ["a.txt", "empty"])
 
+    def _replace_same_mtime(self, rel):
+        p = self.d / rel
+        old = os.stat(p)
+        tmp = self.d / "tmp-new"
+        tmp.write_bytes(b"Z" * old.st_size)
+        os.utime(tmp, ns=(old.st_atime_ns, old.st_mtime_ns))
+        os.replace(tmp, p)
+
+    def test_changed_flags_same_size_same_mtime_replace(self):
+        es = F.walk(self.d)
+        self._replace_same_mtime("a.txt")
+        self.assertEqual(F.changed(es), ["a.txt"])
+
+    def test_changed_flags_symlink_swap(self):
+        es = F.walk(self.d)
+        (self.d / "a.txt").unlink()
+        (self.d / "a.txt").symlink_to(self.d / "sub" / "b.txt")
+        self.assertEqual(F.changed(es), ["a.txt"])
+
+    def test_changed_flags_dir_replaced_by_file(self):
+        es = F.walk(self.d)
+        shutil.rmtree(self.d / "sub")
+        (self.d / "sub").write_bytes(b"f")
+        self.assertEqual(F.changed(es), ["sub/b.txt"])
+
+    def test_open_entry_accepts_unchanged(self):
+        e = F.walk(self.d)[0]
+        fd = F.open_entry(e)
+        try:
+            self.assertEqual(os.read(fd, 10), b"A")
+        finally:
+            os.close(fd)
+
+    def test_open_entry_refuses_symlink_swap(self):
+        es = F.walk(self.d)
+        (self.d / "a.txt").unlink()
+        (self.d / "a.txt").symlink_to(self.d / "sub" / "b.txt")
+        with self.assertRaisesRegex(CmfError, "a.txt changed since it was hashed; run it again"):
+            F.open_entry(es[0])
+
+    def test_open_entry_refuses_same_mtime_replace(self):
+        es = F.walk(self.d)
+        self._replace_same_mtime("a.txt")
+        with self.assertRaisesRegex(CmfError, "changed since it was hashed"):
+            F.open_entry(es[0])
+
 
 class TestDirObject(unittest.TestCase):
     def test_format(self):
@@ -109,7 +212,8 @@ class TestDirObject(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             r = Path(td)
             tree(r / "data", {"a.txt": b"A", "sub/b.txt": b"B", "empty": b"",
-                              "ünï code.txt": b"U"})
+                              "ünï code.txt": b"U",
+                              "a-b": b"1", "a/b": b"2", "a0": b"3"})
             subprocess.run(["git", "init", "-q"], cwd=r, check=True)
             subprocess.run(["dvc", "init", "-q"], cwd=r, check=True)
             subprocess.run(["dvc", "add", "-q", "data"], cwd=r, check=True)
