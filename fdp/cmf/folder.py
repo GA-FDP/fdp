@@ -234,13 +234,17 @@ def _size(n: float) -> str:
 
 
 def _hidden_repo(session, name: str) -> Path:
+    """Make or finish the hidden repo. Each step runs whenever its result is
+    missing, so a run stopped part way (Ctrl-C, no dvc) is completed next time."""
     repo = state_dir(session.device, name)
-    if not (repo / ".git").is_dir():
-        repo.mkdir(parents=True, exist_ok=True)
+    repo.mkdir(parents=True, exist_ok=True)
+    if not (repo / ".git" / "HEAD").is_file():
         run(["git", "init", "-q"], repo)
-        run(["dvc", "init", "-q"], repo)
+    if not all((repo / p).is_file() for p in (".dvc/config", ".dvc/.gitignore", ".dvcignore")):
+        run(["dvc", "init", "-q", "--force"], repo)
+    if not (repo / ".gitignore").is_file():
         (repo / ".gitignore").write_text("/data\n")
-    ensure_read_remote(repo, session)
+    ensure_read_remote(repo, session)           # the remote is (re)checked every run
     return repo
 
 

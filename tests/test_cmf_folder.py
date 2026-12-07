@@ -487,6 +487,22 @@ class TestPublish(unittest.TestCase):
                                     r"\(.*control.*\); pass --description"):
             self._pub()
 
+    def test_publish_recovers_from_a_repo_left_without_dvc(self):
+        repo = F.state_dir(self.s.device, "hl-fits")
+        repo.mkdir(parents=True)
+        sh(["git", "init", "-q"], repo)                 # interrupted before dvc init
+        self.assertEqual(self._pub()["status"], "ok")
+        self.assertIn("data.dvc", sh(["git", "ls-files"], repo).split())
+
+    def test_publish_recovers_from_a_half_made_dvc_dir(self):
+        repo = F.state_dir(self.s.device, "hl-fits")
+        (repo / ".dvc").mkdir(parents=True)
+        sh(["git", "init", "-q"], repo)
+        self.assertEqual(self._pub()["status"], "ok")
+        self.assertEqual(sh(["git", "ls-files"], repo).split(),
+                         sorted([".dvc/.gitignore", ".dvc/config", ".dvcignore",
+                                 ".gitignore", "README.md", "data.dvc"]))
+
     def test_title_required(self):
         with self.assertRaisesRegex(CmfError, "title"):
             self._pub(title="")
