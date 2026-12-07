@@ -56,9 +56,9 @@ class TestUpload(unittest.TestCase):
         objs = head_objects(self.r)
         orig = U.put_file
 
-        def racing(url, token, path, opener=None):
-            orig(url, token, path, opener)          # someone else's PUT lands first
-            return orig(url, token, path, opener)   # ours then gets 403
+        def racing(url, token, path, **kw):
+            orig(url, token, path, **kw)          # someone else's PUT lands first
+            return orig(url, token, path, **kw)   # ours then gets 403
         with mock.patch.object(U, "put_file", side_effect=racing):
             self.assertEqual(U.upload(self.s, objs, read_token=READ,
                                       store_token=STORE, say=self.say.append), 4)

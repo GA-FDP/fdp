@@ -52,6 +52,31 @@ class TestShare(unittest.TestCase):
         self.assertIsNone(config_get(self.r, SH.pending_key("hl-transitions",
                                                             doc["commit"])))
 
+    def test_records_the_shared_commit(self):
+        res = self._share()
+        commit = sh(["git", "rev-parse", "HEAD"], self.r).strip()
+        self.assertEqual(config_get(self.r, SH.shared_key("hl-transitions", commit)),
+                         res["share"])
+
+    def test_error_result_records_nothing_shared(self):
+        self._share(meta={"tag": "v1"})
+        (self.r / "b.txt").write_text("b\n")
+        sh(["git", "add", "b.txt"], self.r)
+        sh(["git", "commit", "-qm", "b"], self.r)
+        with self.assertRaises(CmfError):
+            self._share(meta={"tag": "v1"})
+        commit = sh(["git", "rev-parse", "HEAD"], self.r).strip()
+        self.assertIsNone(config_get(self.r, SH.shared_key("hl-transitions", commit)))
+
+    def test_published_but_tag_failed_records_the_share(self):
+        self.origin.tag_fails_after_publish = True
+        with self.assertRaises(CmfError):
+            self._share(meta={"tag": "v1"})
+        (version,) = [v.name for v in self.origin.path("/users/alice/hl-transitions").iterdir()]
+        commit = sh(["git", "rev-parse", "HEAD"], self.r).strip()
+        self.assertEqual(config_get(self.r, SH.shared_key("hl-transitions", commit)),
+                         f"users/alice/hl-transitions/{version}")
+
     def test_uploads_data_first(self):
         self._share()
         self.assertTrue(list(self.origin.path("/cmf/store/files/md5").rglob("*")))

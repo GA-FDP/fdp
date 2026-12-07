@@ -69,10 +69,11 @@ def _stamp(st):
     return st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
-def put_file(url, token, path, opener=None) -> int:
+def put_file(url, token, path, opener=None, label=None) -> int:
     """Stream a file with PUT; returns the status. With opener (returns an
     fd), the file is read from that fd only, never reopened by path, and
-    must not change while it is sent."""
+    must not change while it is sent; label names it in that error."""
+    label = label or path
     headers = {"Content-Type": "application/octet-stream"}
     if opener is None:
         size = os.path.getsize(path)
@@ -87,11 +88,11 @@ def put_file(url, token, path, opener=None) -> int:
         raise
     with fh:
         before = os.fstat(fh.fileno())
-        status = request("PUT", url, token, data=_Bounded(fh, before.st_size, path),
+        status = request("PUT", url, token, data=_Bounded(fh, before.st_size, label),
                          headers={"Content-Length": str(before.st_size), **headers})[0]
         after = os.fstat(fh.fileno())
     if _stamp(after) != _stamp(before):
-        raise CmfError(f"{path} changed while it was being uploaded; run it again")
+        raise CmfError(f"{label} changed while it was being uploaded; run it again")
     return status
 
 

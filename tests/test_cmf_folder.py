@@ -11,6 +11,7 @@ from pathlib import Path
 
 from fdp.cmf import CmfError
 from fdp.cmf import folder as F
+from fdp.cmf import share as SH
 from cmf_helpers import fake_session, jwt, needs_tools, no_token_in_tree, sh
 from cmf_fake_origin import FakeOrigin
 
@@ -334,11 +335,127 @@ class TestPublish(unittest.TestCase):
         self.assertEqual(sh(["git", "rev-list", "--count", "HEAD"], repo).strip(), "2")
         self.assertTrue(any("2 of 4 objects" in m for m in self.out))   # new fit.h5 + new .dir
 
-    def test_unchanged_does_nothing(self):
+    def _versions(self, name="hl-fits"):
+        d = self.origin.path(f"/users/alice/{name}")
+        return sorted(p.name for p in d.iterdir() if p.name != "tags") if d.is_dir() else []
+
+    def _head(self, name="hl-fits"):
+        return sh(["git", "rev-parse", "HEAD"], F.state_dir(self.s.device, name)).strip()
+
+    def test_unchanged_does_nothing(self):                                    # (d)
         self._pub()
+        (version,) = self._versions()
         self.out.clear()
         self.assertIsNone(self._pub())
-        self.assertTrue(any("unchanged" in m for m in self.out))
+        self.assertTrue(any(f"unchanged since {version}; nothing to do" in m for m in self.out))
+        self.assertEqual(self._versions(), [version])
+
+    def test_request_put_failure_then_rerun_shares_once(self):                # (a)
+        real = SH.request
+
+        def fail_request(method, url, *a, **k):
+            if method == "PUT" and url.endswith("/request.yaml"):
+                return 500, b""
+            return real(method, url, *a, **k)
+        with unittest.mock.patch.object(SH, "request", fail_request):
+            with self.assertRaisesRegex(CmfError, "uploading the request: HTTP 500"):
+                self._pub()
+        self.assertEqual(self._versions(), [])
+        commit = self._head()
+        res = self._pub()
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(self._head(), commit)                  # the same commit is shared
+        self.assertEqual(len(self._versions()), 1)
+        self.assertEqual(self.origin.last_request["commit"], commit)
+
+    def test_tag_conflict_then_rerun_with_another_tag(self):                  # (b)
+        self._pub(tag="v1")
+        (self.d / "fit.h5").write_bytes(b"fit2")
+        with self.assertRaisesRegex(CmfError, "tag v1 already names"):
+            self._pub(tag="v1")
+        commit = self._head()
+        res = self._pub(tag="v2")
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(self._head(), commit)
+        self.assertEqual(self.origin.last_request["commit"], commit)
+        self.assertEqual(self.origin.last_request["tag"], "v2")
+        v2 = self.origin.path("/users/alice/hl-fits/tags/v2").read_text().strip()
+        self.assertTrue(v2.endswith("-" + commit[:7]))
+        self.assertEqual(len(self._versions()), 2)
+
+    def test_published_but_tag_failed_then_rerun_does_nothing(self):          # (c)
+        self.origin.tag_fails_after_publish = True
+        with self.assertRaisesRegex(CmfError, "published and permanent"):
+            self._pub(tag="v1")
+        (version,) = self._versions()
+        self.out.clear()
+        self.assertIsNone(self._pub(tag="v1"))
+        self.assertTrue(any(f"unchanged since {version}; nothing to do" in m for m in self.out))
+        self.assertEqual(self._versions(), [version])
+
+    def test_readme_only_change_publishes_a_new_version(self):                # (e)
+        self._pub()
+        (self.d / "README.md").write_bytes(b"Fits by hand, revised.\n")
+        res = self._pub()
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(len(self._versions()), 2)
+        self.assertEqual(self.origin.last_request["description"], "Fits by hand, revised.\n")
+
+    def test_unshared_commit_needs_the_folder_unchanged(self):
+        real = SH.request
+
+        def fail_request(method, url, *a, **k):
+            if method == "PUT" and url.endswith("/request.yaml"):
+                return 500, b""
+            return real(method, url, *a, **k)
+        with unittest.mock.patch.object(SH, "request", fail_request):
+            with self.assertRaises(CmfError):
+                self._pub()
+        # a partial earlier upload is completed on the rerun
+        md5 = hashlib.md5(b"fit").hexdigest()
+        (self.origin.path(f"/cmf/store/files/md5/{md5[:2]}/{md5[2:]}")).unlink()
+        self.assertEqual(self._pub()["status"], "ok")
+        self.assertEqual(self.origin.path(f"/cmf/store/files/md5/{md5[:2]}/{md5[2:]}")
+                         .read_bytes(), b"fit")
+
+    def test_upload_error_names_the_relpath(self):
+        real = F.upload
+
+        def upload_appending(session, objs, **k):
+            import fdp.cmf.http as H
+            fdopen = os.fdopen
+
+            target = self.d / "sub" / "b.txt"
+
+            class Appending:                  # appends on the first read, after put_file's fstat
+                def __init__(self, fh):
+                    self.fh, self.done = fh, False
+
+                def read(self, n=-1):
+                    if not self.done:
+                        self.done = True
+                        with open(target, "ab") as out:
+                            out.write(b"more")
+                    return self.fh.read(n)
+
+                def fileno(self):
+                    return self.fh.fileno()
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    self.fh.close()
+
+            def appending(fd, mode):
+                return Appending(fdopen(fd, mode))
+            sub = [o for o in objs if o.label == "sub/b.txt"]
+            self.assertEqual(len(sub), 1)
+            with unittest.mock.patch.object(H.os, "fdopen", appending):
+                return real(session, sub, **k)
+        with unittest.mock.patch.object(F, "upload", upload_appending):
+            with self.assertRaisesRegex(CmfError, "^sub/b.txt changed while it was being uploaded"):
+                self._pub()
 
     def test_description_flag_beats_readme_and_none_refuses(self):
         self._pub(description="Given.")

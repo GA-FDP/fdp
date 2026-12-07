@@ -16,7 +16,7 @@ from . import CmfError
 from .objects import Obj
 from .remote import ensure_read_remote
 from .repo import JWT_B, config_get, head, run
-from .share import NAME_RE, _safe_relpath, check_meta, pending_key, share
+from .share import NAME_RE, _safe_relpath, check_meta, pending_key, share, shared_key
 from .upload import upload
 
 MAX_FILES = 1_000_000          # cmfshare's object limit per share
@@ -265,17 +265,24 @@ def publish(session, src, name, *, title, description=None, tag=None,
     (repo / "data.dvc").write_text(dvc_file(dir_md5, entries))
     (repo / "README.md").write_text(f"# {meta['title']}\n\n{meta['description'].rstrip()}\n")
     run(["git", "add", "-A"], repo)
-    nothing_new = _has_head(repo) and run(["git", "diff", "--cached", "--quiet"], repo,
-                                          check=False).returncode == 0
-    if nothing_new:
-        if config_get(repo, pending_key(name, head(repo))) is None:
-            say(f"{name} is unchanged since the last publish; nothing to do.")
-            return None
-    else:
+    committed = not (_has_head(repo) and run(["git", "diff", "--cached", "--quiet"], repo,
+                                             check=False).returncode == 0)
+    if committed:
         run(["git", "-c", f"user.name={login}", "-c", f"user.email={login}@users.fdp.invalid",
              "commit", "-q", "-m", f"publish: {meta['title']}"], repo)
+    else:
+        # "nothing to do" means HEAD was shared, not merely that the tree is unchanged:
+        # a commit whose request never got in, or got an error result, is shared again.
+        done = config_get(repo, shared_key(name, head(repo)))
+        if done is not None:
+            say(f"{name} is unchanged since {done.rsplit('/', 1)[-1]}; nothing to do.")
+            return None
+    if committed or config_get(repo, pending_key(name, head(repo))) is None:
+        # On a rerun the earlier upload may have been partial; the store's
+        # existence check skips what is already there.
         try:
-            objs = list({e.md5: Obj(e.md5, e.path, opener=functools.partial(open_entry, e))
+            objs = list({e.md5: Obj(e.md5, e.path, opener=functools.partial(open_entry, e),
+                                    label=e.relpath)
                          for e in entries}.values())
             objs.append(Obj(dir_md5, dir_local))
             upload(session, objs, read_token=session.read_token(),
@@ -285,7 +292,8 @@ def publish(session, src, name, *, title, description=None, tag=None,
                 raise CmfError(f"{src} changed while it was being published ("
                                + _listed(moved) + "); run it again")
         except BaseException:
-            _undo_commit(repo)
+            if committed:
+                _undo_commit(repo)
             raise
     return share(session, repo, name, meta=meta, uploaded=True, allow_dirty=True,
                  wait=wait, say=say, poll=poll)

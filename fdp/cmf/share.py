@@ -192,6 +192,12 @@ def pending_key(name, commit) -> str:
     return f"fdp-pending.{name}.c{commit}"
 
 
+def shared_key(name, commit) -> str:
+    """Records that commit was published as name: the share path
+    users/<login>/<name>/<version>, permanent once written."""
+    return f"fdp-shared.{name}.c{commit}"
+
+
 def _pending_value(rid, meta) -> str:
     return json.dumps({"request": rid, "meta": meta}, sort_keys=True)
 
@@ -366,6 +372,10 @@ def share(session, repo, name=None, paths=(), *, meta=None, uploaded=False, wait
             return None
         time.sleep(poll)
     config_unset(repo, pending_key(name, commit))
+    published = res.get("share")
+    if isinstance(published, str) and "/" in published:
+        # ok, or published and then the tag failed: either way it is permanent
+        config_set(repo, shared_key(name, commit), published)
     if res.get("status") != "ok":
         errs = res.get("errors") or ["no reason given"]
         if isinstance(res.get("share"), str) and "/" in res["share"]:

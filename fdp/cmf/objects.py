@@ -19,6 +19,7 @@ class Obj:
     # Opens the content and returns an fd; when set, the object is read from
     # it and never by path (a folder share's open_entry).
     opener: Optional[Callable[[], int]] = field(default=None, compare=False)
+    label: Optional[str] = field(default=None, compare=False)   # names it in errors
 
     @property
     def is_dir(self) -> bool:
