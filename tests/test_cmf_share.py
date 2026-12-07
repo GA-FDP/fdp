@@ -181,6 +181,79 @@ class TestShare(unittest.TestCase):
         self._share()
         self.assertEqual(no_token_in_tree(self.r), [])
 
+    def test_metadata_sends_request_2(self):
+        res = self._share(meta={"title": "HL fits", "description": "Fits."})
+        self.assertEqual(res["status"], "ok")
+        req = self.origin.last_request
+        self.assertEqual(req["schema"], "share-request-2")
+        self.assertEqual((req["title"], req["description"]), ("HL fits", "Fits."))
+
+    def test_no_metadata_sends_request_1(self):
+        self._share()
+        self.assertEqual(self.origin.last_request["schema"], "share-request-1")
+        self.assertNotIn("title", self.origin.last_request)
+
+    def test_old_cmfshare_gets_a_hint(self):
+        self.origin.v1_only = True
+        with self.assertRaisesRegex(CmfError, "cmfshare 0.3.0"):
+            self._share(meta={"title": "HL fits"})
+
+    def test_uploaded_skips_the_upload(self):
+        self._share(uploaded=True)
+        self.assertFalse(list(self.origin.path("/cmf/store/files/md5").rglob("*")))
+
+    def test_tag_rules(self):
+        for bad in ("Paper", "20261203T000000Z-abcdef0", "tags", "x" * 65):
+            with self.assertRaisesRegex(CmfError, "tag"):
+                SH.check_tag(bad)
+        self.assertEqual(SH.check_tag("paper-v1"), "paper-v1")
+
+    def test_existing_tag_fails_the_share(self):
+        self._share(meta={"tag": "v1"})
+        (self.r / "b.txt").write_text("b\n")         # a.txt is DVC-tracked
+        sh(["git", "add", "b.txt"], self.r)
+        sh(["git", "commit", "-qm", "b"], self.r)
+        with self.assertRaisesRegex(CmfError, "tag v1 already names"):
+            self._share(meta={"tag": "v1"})
+
+    def test_published_but_tag_failed_names_the_version(self):
+        self.origin.tag_fails_after_publish = True
+        with self.assertRaises(CmfError) as cm:
+            self._share(meta={"tag": "v1"})
+        msg = str(cm.exception)
+        (version,) = [v.name for v in self.origin.path("/users/alice/hl-transitions").iterdir()]
+        self.assertIn("was published", msg)
+        self.assertIn(version, msg)
+        self.assertIn("tag v1", msg)
+        self.assertIsNone(config_get(self.r, SH.pending_key(
+            "hl-transitions", sh(["git", "rev-parse", "HEAD"], self.r).strip())))
+
+    def test_request_size_counts_metadata(self):
+        paths = [("p%03d/" % i) + "x" * 200 for i in range(290)]   # distinct: no dedup
+        self.assertEqual(len(SH.check_paths("n", "0" * 40, paths)), 290)
+        with self.assertRaisesRegex(CmfError, "64 KiB"):
+            SH.check_paths("n", "0" * 40, paths, meta={"description": "d" * 8000})
+
+
+@needs_tools
+class TestUpstreamUrl(unittest.TestCase):
+    def _url(self, remote):
+        with tempfile.TemporaryDirectory() as td:
+            sh(["git", "init", "-q"], td)
+            if remote:
+                sh(["git", "remote", "add", "origin", remote], td)
+            return SH.upstream_url(Path(td))
+
+    def test_forms(self):
+        self.assertEqual(self._url("https://github.com/ga-fdp/x.git"), "https://github.com/ga-fdp/x.git")
+        self.assertEqual(self._url("git@github.com:ga-fdp/x.git"), "https://github.com/ga-fdp/x.git")
+        self.assertEqual(self._url("https://user:ghp_secret@github.com/ga-fdp/x"),
+                         "https://github.com/ga-fdp/x")
+        self.assertEqual(self._url("https://github.com/x?token=abc#frag"), "https://github.com/x")
+        self.assertIsNone(self._url("/local/path/repo"))
+        self.assertIsNone(self._url("ssh://git@example.org/x"))
+        self.assertIsNone(self._url(None))
+
 
 if __name__ == "__main__":
     unittest.main()

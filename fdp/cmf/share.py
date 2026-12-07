@@ -9,11 +9,13 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 import yaml
 
 from . import CmfError
 from .http import put_file, request
+from .index import VERSION_RE
 from .objects import head_objects
 from .repo import (JWT_B, config_get, config_set, config_unset, edited_code, head, run,
                    tracked_dirty)
@@ -23,6 +25,14 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")   # request.yaml `workflow`
 MAX_BUNDLE = 1 << 30                                   # cmfshare's limits
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_PATHS = 1000
+
+META_KEYS = ("title", "description", "upstream", "tag", "source")   # share-request-2
+MAX_TITLE = 200
+MAX_DESCRIPTION = 8192
+OLD_CMFSHARE = ("the origin runs a cmfshare that cannot record a title, description, "
+                "upstream or tag (that needs cmfshare 0.3.0 or newer); ask the origin "
+                "admins to upgrade it, or "
+                "share without them (`--no-upstream`, no --title/--description/--tag)")
 
 
 def default_name(repo: Path) -> "str | None":
@@ -44,15 +54,62 @@ def _safe_relpath(p) -> str:
     return p
 
 
-def _request_doc(name, commit, sha, size, paths) -> dict:
+def check_tag(tag: str) -> str:
+    if not (isinstance(tag, str) and NAME_RE.fullmatch(tag)
+            and not VERSION_RE.match(tag) and tag != "tags"):
+        raise CmfError(f"bad tag {tag!r}: lower-case letters, digits, '.', '_', '-' "
+                       "(at most 64), and not shaped like a version")
+    return tag
+
+
+def check_meta(meta) -> dict:
+    meta = {k: v for k, v in (meta or {}).items() if v is not None}
+    unknown = set(meta) - set(META_KEYS)
+    if unknown:
+        raise CmfError(f"unknown share metadata: {sorted(unknown)}")
+    t = meta.get("title")
+    if t is not None and not (isinstance(t, str) and 0 < len(t) <= MAX_TITLE
+                              and t.isprintable()):
+        raise CmfError(f"the title must be 1–{MAX_TITLE} characters on one line")
+    d = meta.get("description")
+    if d is not None and not (isinstance(d, str) and d.strip()
+                              and len(d.encode("utf-8")) <= MAX_DESCRIPTION):
+        raise CmfError(f"the description must be non-empty and at most {MAX_DESCRIPTION} bytes")
+    if "tag" in meta:
+        check_tag(meta["tag"])
+    return meta
+
+
+def upstream_url(repo) -> "str | None":
+    """origin's URL as https with no user info, query or fragment; None if
+    there is no origin or it is not reachable over https."""
+    r = run(["git", "remote", "get-url", "origin"], repo, check=False)
+    url = r.stdout.strip() if r.returncode == 0 else ""
+    if url.startswith("git@github.com:"):
+        url = "https://github.com/" + url[len("git@github.com:"):]
+    try:
+        p = urlsplit(url)
+        port = p.port
+    except ValueError:
+        return None
+    if p.scheme != "https" or not p.hostname:
+        return None
+    host = p.hostname + (f":{port}" if port else "")
+    return urlunsplit(("https", host, p.path, "", ""))
+
+
+def _request_doc(name, commit, sha, size, paths, meta=None) -> dict:
     doc = {"schema": "share-request-1", "workflow": name, "commit": commit,
            "bundle": {"sha256": sha, "size": size}}
     if paths:
         doc["paths"] = list(paths)
+    if meta:
+        doc["schema"] = "share-request-2"
+        doc.update(meta)
     return doc
 
 
-def check_paths(name, commit, paths) -> "list[str]":
+def check_paths(name, commit, paths, meta=None) -> "list[str]":
     """Validate paths like the daemon (trailing '/' stripped) and bound the
     request.yaml they produce; returns the cleaned list."""
     paths = list(paths)
@@ -60,7 +117,7 @@ def check_paths(name, commit, paths) -> "list[str]":
         raise CmfError(f"at most {MAX_PATHS} paths may be shared, got {len(paths)}")
     clean = [_safe_relpath(p.rstrip("/") if isinstance(p, str) else p) for p in paths]
     clean = list(dict.fromkeys(clean))
-    probe = yaml.safe_dump(_request_doc(name, commit, "0" * 64, MAX_BUNDLE, clean),
+    probe = yaml.safe_dump(_request_doc(name, commit, "0" * 64, MAX_BUNDLE, clean, meta),
                            sort_keys=False).encode()
     if len(probe) > MAX_REQUEST_BYTES:
         raise CmfError("the request would be larger than 64 KiB; share fewer paths")
@@ -133,7 +190,7 @@ def build_bundle(repo, dest: Path):
     return h.hexdigest(), dest.stat().st_size
 
 
-def _submit(session, repo, name, commit, paths, login) -> str:
+def _submit(session, repo, name, commit, paths, login, meta=None) -> str:
     users_token = session.users_token()
     rid = str(uuid.uuid4())
     base = f"{session.users_url}/{login}/.requests/{rid}"
@@ -145,7 +202,7 @@ def _submit(session, repo, name, commit, paths, login) -> str:
         status = put_file(base + "/repo.bundle", users_token, bundle)
         if status not in (200, 201, 204):
             raise CmfError(f"uploading the bundle: HTTP {status}")
-    doc = _request_doc(name, commit, sha, size, paths)
+    doc = _request_doc(name, commit, sha, size, paths, meta)
     status, _ = request("PUT", base + "/request.yaml", users_token,
                         data=yaml.safe_dump(doc, sort_keys=False).encode())
     if status not in (200, 201, 204):
@@ -173,14 +230,18 @@ def _result(session, read_token, login, rid):
     return res
 
 
-def share(session, repo, name=None, paths=(), *, wait=True, allow_dirty=False,
-          say=print, poll=30.0):
-    """Publish HEAD. Returns RESULT.yaml as a dict, or None if not waiting."""
+def share(session, repo, name=None, paths=(), *, meta=None, uploaded=False, wait=True,
+          allow_dirty=False, say=print, poll=30.0):
+    """Publish HEAD. Returns RESULT.yaml as a dict, or None if not waiting.
+
+    meta: share-request-2 keys (META_KEYS); uploaded: the caller has already
+    put the data objects in the store, so skip the upload step."""
     name = name or default_name(repo)
     if not name or not NAME_RE.fullmatch(name):
         raise CmfError("pass a NAME: lower-case letters, digits, '.', '_', '-'")
     commit = head(repo)
-    paths = check_paths(name, commit, paths)      # cheap checks before dvc runs
+    meta = check_meta(meta)
+    paths = check_paths(name, commit, paths, meta)   # cheap checks before dvc runs
     if not allow_dirty:
         dirty = tracked_dirty(repo)
         if dirty:
@@ -198,11 +259,12 @@ def share(session, repo, name=None, paths=(), *, wait=True, allow_dirty=False,
         if hits:
             raise CmfError("JWT-shaped strings in the history to be shared: "
                            + "; ".join(hits))
-        upload(session, head_objects(repo), read_token=read_token,
-               store_token=session.store_token(), say=say)
+        if not uploaded:
+            upload(session, head_objects(repo), read_token=read_token,
+                   store_token=session.store_token(), say=say)
         say("Note: a share carries this commit's full git history, "
             "readable by every DIII-D member.")
-        rid = _submit(session, repo, name, commit, paths, login)
+        rid = _submit(session, repo, name, commit, paths, login, meta)
         say(f"Submitted {login}/{name} at {commit[:12]}. This usually takes a few "
             "minutes; Ctrl-C is safe, and running "
             f"`fdp share {name}` again picks this request up.")
@@ -218,7 +280,16 @@ def share(session, repo, name=None, paths=(), *, wait=True, allow_dirty=False,
         time.sleep(poll)
     config_unset(repo, pending_key(name, commit))
     if res.get("status") != "ok":
-        raise CmfError("share failed: " + "; ".join(res.get("errors") or ["no reason given"]))
+        errs = res.get("errors") or ["no reason given"]
+        if isinstance(res.get("share"), str) and "/" in res["share"]:
+            # cmfshare 0.3.0: the version was published (permanently), then
+            # something after it, such as the tag, failed.
+            address = res["share"].split("/", 1)[1]
+            raise CmfError(f"share {res['share']} was published, but: " + "; ".join(errs)
+                           + f"; it is reachable by its version: fdp clone {address}")
+        if meta and any("share-request-1" in e for e in errs):
+            raise CmfError("share failed: " + "; ".join(errs) + "; " + OLD_CMFSHARE)
+        raise CmfError("share failed: " + "; ".join(errs))
     address = res["share"].split("/", 1)[1]
     say(f"Shared {res['share']} ({res.get('objects')} objects, {res.get('bytes')} bytes)")
     say(f"Clone it with: fdp clone {address}")
