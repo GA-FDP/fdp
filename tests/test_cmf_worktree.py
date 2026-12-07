@@ -216,6 +216,39 @@ class TestStatus(unittest.TestCase):
         self.assertIn("Cloned from share alice/hl-fit at 20261207T030938Z-5ad8b26", text)
         self.assertIn("Share pending: hl-fit", text)
 
+    def test_fdp_added_gitignore_is_staged_not_a_hint(self):
+        (self.r / "d").mkdir()
+        (self.r / "d" / "big.h5").write_bytes(b"x" * 10)
+        W.add(self.r, ["d/big.h5"], say=quiet)
+        st = W.status(self.r)
+        self.assertEqual((st.code_staged, st.code_modified), (["d/.gitignore"], []))
+        self.assertNotIn("git add d/.gitignore", W.render(st))
+
+    def test_deleted_dvc_file_is_removed_data(self):
+        sh(["git", "rm", "-q", "a.txt.dvc"], self.r)
+        st = W.status(self.r)
+        self.assertEqual((st.data_removed, st.data_recorded), (["a.txt"], []))
+        self.assertIn("removed:", W.render(st))
+
+    def test_deleted_code_file(self):
+        (self.r / "run.py").write_text("x\n")
+        sh(["git", "add", "run.py"], self.r)
+        sh(["git", "commit", "-q", "-m", "r"], self.r)
+        (self.r / "run.py").unlink()
+        st = W.status(self.r)
+        self.assertEqual(st.code_deleted, ["run.py"])
+        self.assertIn("git rm run.py", W.render(st))
+
+    def test_hint_paths_are_quoted(self):
+        (self.r / "my scan.h5").write_bytes(b"x" * 200_000)
+        self.assertIn("fdp add 'my scan.h5'", W.render(W.status(self.r)))
+
+    def test_missing_dvc_is_a_clean_error(self):
+        from unittest import mock
+        with mock.patch.dict("os.environ", {"PATH": "/nonexistent"}):
+            with self.assertRaisesRegex(CmfError, "not installed or not on PATH"):
+                W.status(self.r)
+
     def test_short(self):
         (self.r / "a.txt").write_text("changed\n")
         (self.r / "notes.md").write_text("n\n")

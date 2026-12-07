@@ -15,7 +15,10 @@ JWT_B = re.compile(rb"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{1
 
 
 def run(args, cwd, *, check=True):
-    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    try:
+        r = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    except FileNotFoundError:
+        raise CmfError(f"`{args[0]}` is not installed or not on PATH") from None
     if check and r.returncode != 0:
         msg = hide_tokens((r.stderr or r.stdout).strip())
         raise CmfError(f"`{hide_tokens(' '.join(args))}` failed: {msg}")
