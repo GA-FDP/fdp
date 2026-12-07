@@ -374,12 +374,19 @@ def _result(session, read_token, login, rid):
     return res
 
 
-def share(session, repo, name=None, paths=(), *, meta=None, uploaded=False, wait=True,
-          allow_dirty=False, say=print, poll=30.0):
+def _differing(a: dict, b: dict) -> "list[str]":
+    return sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+
+
+def share(session, repo, name=None, paths=(), *, meta=None, meta_defaults=(),
+          uploaded=False, wait=True, allow_dirty=False, say=print, poll=30.0):
     """Publish HEAD. Returns RESULT.yaml as a dict, or None if not waiting.
 
-    meta: share-request-2 keys (META_KEYS); uploaded: the caller has already
-    put the data objects in the store, so skip the upload step."""
+    meta: share-request-2 keys (META_KEYS); meta_defaults: keys of meta the
+    caller filled in itself (the upstream from the git remote), not typed by
+    the user, so a pending request that differs only in them is resumed with
+    its own metadata; uploaded: the caller has already put the data objects
+    in the store, so skip the upload step."""
     name = name or default_name(repo)
     if not name or not NAME_RE.fullmatch(name):
         raise CmfError("pass a NAME: lower-case letters, digits, '.', '_', '-'")
@@ -409,11 +416,16 @@ def share(session, repo, name=None, paths=(), *, meta=None, uploaded=False, wait
             config_unset(repo, pending_key(name, commit))
             rid, sent, bundle = None, True, None
         elif pending_meta != meta:
-            raise CmfError(
-                f"a share of {name} with different metadata is still pending for "
-                f"{commit[:12]} (request {rid}); run `fdp share {name}` with the same "
-                "metadata as before to check on it, and once it has finished, share "
-                "again with the new metadata")
+            differ = [k for k in _differing(pending_meta, meta) if k not in meta_defaults]
+            if differ:
+                # names only: the values may be long, or the user's own text
+                raise CmfError(
+                    f"a share of {name} with different metadata (different: "
+                    f"{', '.join(differ)}) is still pending for {commit[:12]} (request "
+                    f"{rid}); run `fdp share {name}` with the same metadata as before to "
+                    "check on it, and once it has finished, share again with the new "
+                    "metadata")
+            meta = pending_meta        # only a default differs: resume what was sent
     if rid is None:
         hits = scan_history(repo, commit)
         if hits:

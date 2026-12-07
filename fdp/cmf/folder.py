@@ -258,6 +258,8 @@ def publish(session, src, name, *, title, description=None, tag=None,
         raise CmfError("pass a NAME: lower-case letters, digits, '.', '_', '-'")
     if not title:
         raise CmfError("pass --title: a folder share needs a title")
+    if not src.is_dir():
+        raise CmfError(f"{src} is not a directory")
     meta = check_meta({"title": title, "description": description_for(src, description),
                        "tag": tag, "source": "folder"})
     entries = walk(src)

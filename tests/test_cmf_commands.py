@@ -351,6 +351,33 @@ class TestShareCli(unittest.TestCase):
                          {"title": "T", "description": None, "tag": "v1",
                           "upstream": "https://github.com/a/b"})
         self.assertIn("Recording upstream https://github.com/a/b (--no-upstream", out)
+        # filled in by default, so a pending request with another upstream resumes
+        self.assertEqual(set(sh_.call_args.kwargs["meta_defaults"]), {"upstream"})
+
+    def test_refused_title_prints_no_upstream_notice(self):
+        with mock.patch.object(C, "share") as sh_, \
+             mock.patch.object(C, "root", return_value=Path("/r")), \
+             mock.patch.object(C, "upstream_url", return_value="https://github.com/a/b"), \
+             mock.patch.object(C, "open_session"):
+            a = _parse(["share", "n", "--title", " padded "])
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), mock.patch("sys.stderr", err):
+                with self.assertRaises(SystemExit):
+                    a.func(a)
+        sh_.assert_not_called()
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("Error: the title must be", err.getvalue())
+
+    def test_share_from_missing_folder(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(C, "open_session"):
+            missing = str(Path(td) / "nope")
+            err = io.StringIO()
+            a = _parse(["share", "n", "--from", missing, "--title", "T"])
+            with redirect_stdout(io.StringIO()), mock.patch("sys.stderr", err):
+                with self.assertRaises(SystemExit):
+                    a.func(a)
+        self.assertIn(f"Error: {missing} is not a directory", err.getvalue())
+        self.assertNotIn("README", err.getvalue())
 
     def test_repo_share_passes_name_paths_and_flags(self):
         sh_, _ = self._repo_share(["share", "n", "--path", "a/", "--path", "b",
@@ -363,6 +390,7 @@ class TestShareCli(unittest.TestCase):
         sh_, out = self._repo_share(["share", "n", "--no-upstream"])
         self.assertIsNone(sh_.call_args.kwargs["meta"].get("upstream"))
         self.assertNotIn("Recording upstream", out)
+        self.assertFalse(sh_.call_args.kwargs["meta_defaults"])
 
     def test_no_https_origin_says_nothing(self):
         sh_, out = self._repo_share(["share"], upstream=None)
@@ -402,6 +430,16 @@ class TestShareCli(unittest.TestCase):
                             "esc": {"commit": "f" * 40, "title": "x\x1b[2Jy"}})
         self.assertTrue(lines["alice/odd"].endswith("1 version"), lines["alice/odd"])
         self.assertTrue(lines["alice/esc"].endswith("1 version"), lines["alice/esc"])
+
+    def test_shares_filters_the_commit(self):
+        lines = self._list({"ok": {"commit": "abcdef0123456789" * 2},
+                            "esc": {"commit": "\x1b[2Jabcdef"},
+                            "num": {"commit": 1234567},
+                            "none": {}})
+        self.assertEqual(lines["alice/ok"].split()[2], "abcdef012345")
+        for n in ("esc", "num", "none"):
+            self.assertEqual(lines[f"alice/{n}"].split("  ")[2], "?", lines[f"alice/{n}"])
+        self.assertNotIn("\x1b", "".join(lines.values()))
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ from .remote import ensure_read_remote, token_command
 from .repo import (SHARE_KEY, VERSION_KEY, config_get, config_set, root,
                    run, tracked_dirty, upstream)
 from .session import open_session
-from .share import _title_ok, share, upstream_url
+from .share import _title_ok, check_meta, share, upstream_url
 from .upload import upload
 from . import worktree
 
@@ -73,6 +73,7 @@ def do_push(args, cwd="."):
 
 
 _SHA = re.compile(r"[0-9a-f]{40}")
+_SHOWN_COMMIT = re.compile(r"[0-9a-f]{7,64}")
 
 
 def _share_commit(meta, login, name, version) -> str:
@@ -167,9 +168,11 @@ def do_share(args, cwd="."):
     repo = root(cwd)
     meta = {"title": args.title, "description": args.description, "tag": args.tag,
             "upstream": None if args.no_upstream else upstream_url(repo)}
+    check_meta(meta)                   # a refusal comes before the notice below
     if meta["upstream"]:
         print(f"Recording upstream {meta['upstream']} (--no-upstream to leave it out)")
     share(open_session(args.device), repo, args.name, args.path, meta=meta,
+          meta_defaults={"upstream"} if meta["upstream"] else set(),
           wait=not args.no_wait, allow_dirty=args.allow_dirty)
 
 
@@ -198,9 +201,13 @@ def do_list(args, cwd="."):
             size = sum(o.get("size", 0) for o in meta.get("outputs") or [])
             n = len(vs)
             title = meta.get("title")
-            # another user's SHARE.yaml reaches this terminal: only a title
-            # cmfshare would accept (one line, no control characters)
-            print(f"{login}/{name}  {vs[-1]}  {str(meta.get('commit', ''))[:12]}  "
+            # another user's SHARE.yaml reaches this terminal: only a commit
+            # that is hex, and a title cmfshare would accept (one line, no
+            # control characters)
+            commit = meta.get("commit")
+            if not (isinstance(commit, str) and _SHOWN_COMMIT.fullmatch(commit)):
+                commit = "?"
+            print(f"{login}/{name}  {vs[-1]}  {commit[:12]}  "
                   f"{_size(size)}  {n} version{'s' if n != 1 else ''}"
                   + (f"  {title}" if _title_ok(title) else ""))
             shown += 1

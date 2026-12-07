@@ -462,6 +462,63 @@ class TestShare(unittest.TestCase):
             self._share(meta={"title": "A"})
         self.assertEqual(self._share()["status"], "ok")
 
+    def test_bare_pending_id_resumes_with_a_default_upstream(self):
+        # fdp 0.15 left a bare id; today's CLI fills upstream in by default
+        self.origin.result_after = 1
+        self.assertIsNone(self._share(wait=False))
+        key = SH.pending_key("hl-transitions", sh(["git", "rev-parse", "HEAD"], self.r).strip())
+        rid = next(self.origin.path("/users/alice/.requests").iterdir()).name
+        sh(["git", "config", "--local", key, rid], self.r)
+        self.out.clear()
+        res = self._share(meta={"upstream": "https://github.com/a/b"},
+                          meta_defaults={"upstream"})
+        self.assertEqual(res["status"], "ok")
+        self.assertTrue(any("already pending" in m for m in self.out), self.out)
+        self.assertEqual(len(self._versions()), 1)
+
+    def test_bare_pending_id_with_a_typed_title_is_refused(self):
+        self.origin.result_after = 1
+        self.assertIsNone(self._share(wait=False))
+        key = SH.pending_key("hl-transitions", sh(["git", "rev-parse", "HEAD"], self.r).strip())
+        rid = next(self.origin.path("/users/alice/.requests").iterdir()).name
+        sh(["git", "config", "--local", key, rid], self.r)
+        with self.assertRaisesRegex(CmfError, r"\(different: title\)"):
+            self._share(meta={"title": "A", "upstream": "https://github.com/a/b"},
+                        meta_defaults={"upstream"})
+
+    def test_changed_default_upstream_resumes(self):
+        self.origin.result_after = 1
+        self.assertIsNone(self._share(meta={"title": "A", "upstream": "https://github.com/a/old"},
+                                      meta_defaults={"upstream"}, wait=False))
+        res = self._share(meta={"title": "A", "upstream": "https://github.com/a/new"},
+                          meta_defaults={"upstream"})
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(self.origin.last_request["upstream"], "https://github.com/a/old")
+        puts = [r for r in self.origin.requests
+                if r[0] == "PUT" and (r[1] or "").endswith("/request.yaml")]
+        self.assertEqual(len(puts), 1)
+
+    def test_typed_upstream_difference_still_refuses(self):
+        self.origin.result_after = 1
+        self.assertIsNone(self._share(meta={"upstream": "https://github.com/a/old"},
+                                      wait=False))
+        with self.assertRaisesRegex(CmfError, r"\(different: upstream\)"):
+            self._share(meta={"upstream": "https://github.com/a/new"})
+
+    def test_refusal_names_the_differing_keys_not_values(self):
+        self.origin.result_after = 1
+        self.assertIsNone(self._share(meta={"title": "Secret A", "tag": "v1",
+                                            "upstream": "https://github.com/a/old"},
+                                      meta_defaults={"upstream"}, wait=False))
+        with self.assertRaises(CmfError) as cm:
+            self._share(meta={"title": "Secret B", "tag": "v2",
+                              "upstream": "https://github.com/a/new"},
+                        meta_defaults={"upstream"})
+        msg = str(cm.exception)
+        self.assertIn("(different: tag, title)", msg)
+        for v in ("Secret", "v1", "v2", "github"):
+            self.assertNotIn(v, msg)
+
     def test_request_size_counts_metadata(self):
         paths = [("p%03d/" % i) + "x" * 200 for i in range(290)]   # distinct: no dedup
         self.assertEqual(len(SH.check_paths("n", "0" * 40, paths)), 290)
