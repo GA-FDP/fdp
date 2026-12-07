@@ -1,4 +1,4 @@
-"""`fdp cmf`: sync git + DVC data with a device's CMF store, and share."""
+"""fdp's data verbs: sync git + DVC data with a device's CMF store, and share."""
 
 
 class CmfError(Exception):

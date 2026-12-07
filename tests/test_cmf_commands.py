@@ -171,9 +171,14 @@ class TestCommands(unittest.TestCase):
 class TestCliWiring(unittest.TestCase):
     def test_top_level_data_verbs(self):
         parser = cli.build_parser()
+        handlers = {"push": C.do_push, "pull": C.do_pull, "clone": C.do_clone,
+                    "share": C.do_share, "shares": C.do_list}
         for verb in ("push", "pull", "clone", "share", "shares", "token"):
             args = parser.parse_args([verb] + (["x"] if verb == "clone" else []))
             self.assertIs(args.needs_env, False)
+            if verb in handlers:
+                self.assertIs(args.func.__wrapped__, handlers[verb])
+        self.assertIs(parser.parse_args(["token"]).func, C.do_token)
 
     def test_cmf_spelling_still_works(self):
         parser = cli.build_parser()

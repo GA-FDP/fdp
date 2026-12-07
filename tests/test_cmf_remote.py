@@ -56,7 +56,16 @@ class TestReadRemote(unittest.TestCase):
     def test_token_command_names_the_device(self):
         self.assertEqual(
             remote.token_command(self.s),
-            f"{shlex.quote(sys.executable)} -I -m fdp --device d3d cmf token")
+            f"{shlex.quote(sys.executable)} -I -m fdp --device d3d token")
+
+    def test_old_cmf_token_command_is_rewritten(self):
+        old = f"{shlex.quote(sys.executable)} -I -m fdp --device d3d cmf token"
+        remote.ensure_read_remote(self.src, self.s, old)
+        remote.ensure_read_remote(self.src, self.s)
+        got = subprocess.run(["dvc", "config", "--local", "remote.fdp.bearer_token_command"],
+                             cwd=self.src, capture_output=True, text=True).stdout.strip()
+        self.assertEqual(got, remote.token_command(self.s))
+        self.assertTrue(got.endswith(" token") and " cmf " not in got)
 
     def test_token_command_runs_without_the_fdp_cli_script(self):
         home = Path(self.tmp.name) / "home"

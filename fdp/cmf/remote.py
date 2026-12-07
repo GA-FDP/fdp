@@ -24,7 +24,7 @@ def token_command(session) -> str:
     # -I: dvc runs it with cwd = the repo, and a repo (clone, share) must not
     # shadow fdp via cwd on sys.path; it also ignores PYTHON* and the user site.
     return (f"{shlex.quote(sys.executable)} -I -m fdp "
-            f"--device {shlex.quote(session.device)} cmf token")
+            f"--device {shlex.quote(session.device)} token")
 
 
 def ensure_read_remote(repo, session, command=None) -> None:

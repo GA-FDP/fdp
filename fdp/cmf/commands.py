@@ -62,7 +62,7 @@ def do_push(args, cwd="."):
         return
     if subprocess.run(["git", "push"], cwd=repo).returncode:
         raise CmfError("Data is in the store, but `git push` failed. Pull, merge, "
-                       "then run `fdp cmf push` again.")
+                       "then run `fdp push` again.")
 
 
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -108,7 +108,7 @@ def do_pull(args, cwd="."):
         if subprocess.run(["git", "pull", "--ff-only"], cwd=repo).returncode:
             raise CmfError("`git pull --ff-only` failed: your branch and its upstream "
                            "have diverged. Run `git pull` or `git pull --rebase` "
-                           "yourself, then `fdp cmf pull`.")
+                           "yourself, then `fdp pull`.")
     _pull(repo, s, args.targets)
 
 
@@ -240,6 +240,7 @@ def _add_verb(subparsers, add_device_arg, name, func, help, configure):
 
 
 def _hide(subparsers, names) -> None:
+    # Relies on argparse internals (_choices_actions, metavar); test_cmf_and_token_are_hidden guards it.
     # argparse prints help=SUPPRESS literally for a subcommand: drop its help
     # entry instead, and rebuild the usage's {a,b,...} from what is left, which
     # hides it from -h but keeps it runnable.

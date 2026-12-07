@@ -206,7 +206,7 @@ def share(session, repo, name=None, paths=(), *, wait=True, allow_dirty=False,
         rid = _submit(session, repo, name, commit, paths, login)
         say(f"Submitted {login}/{name} at {commit[:12]}. This usually takes a few "
             "minutes; Ctrl-C is safe, and running "
-            f"`fdp cmf share {name}` again picks this request up.")
+            f"`fdp share {name}` again picks this request up.")
     else:
         say(f"A share of {commit[:12]} as {name} is already pending; checking it.")
     while True:
@@ -222,5 +222,5 @@ def share(session, repo, name=None, paths=(), *, wait=True, allow_dirty=False,
         raise CmfError("share failed: " + "; ".join(res.get("errors") or ["no reason given"]))
     address = res["share"].split("/", 1)[1]
     say(f"Shared {res['share']} ({res.get('objects')} objects, {res.get('bytes')} bytes)")
-    say(f"Clone it with: fdp cmf clone {address}")
+    say(f"Clone it with: fdp clone {address}")
     return res
