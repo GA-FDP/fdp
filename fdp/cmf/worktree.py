@@ -1,14 +1,16 @@
 """fdp init, add, status and commit: git + DVC, with DVC out of sight."""
 from __future__ import annotations
 
+import json
 import os
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import CmfError
 from .classify import classify, human, large_file_bytes
 from .remote import ensure_read_remote
-from .repo import root, run
+from .repo import SHARE_KEY, VERSION_KEY, _is_tracking_file, _porcelain, config_get, root, run, upstream
 from .session import hide_tokens
 
 
@@ -76,3 +78,103 @@ def add(cwd, paths, say=print) -> None:
         stage = [f"{rel}.dvc"] + ([gitignore] if (repo / gitignore).exists() else [])
         run(["git", "add", "--", *stage], repo)
         say(f"data: {rel} ({human(v.size)})")
+
+
+def _data_status(repo) -> dict:
+    """dvc data status's "uncommitted" part: {"modified": [...], "deleted": [...]}."""
+    data = json.loads(run(["dvc", "data", "status", "--json"], repo).stdout or "{}")
+    return data.get("uncommitted") or {}
+
+
+def _output_of(tracking: str) -> str:
+    return tracking[:-4] if tracking.endswith(".dvc") else f"{tracking} (pipeline outputs)"
+
+
+@dataclass
+class Status:
+    branch: "str | None"
+    upstream: "str | None"
+    ahead: "int | None"
+    data_changed: list = field(default_factory=list)
+    data_missing: list = field(default_factory=list)
+    data_recorded: list = field(default_factory=list)   # re-added, not yet committed
+    code_modified: list = field(default_factory=list)
+    code_untracked: list = field(default_factory=list)
+    probably_data: list = field(default_factory=list)   # (path, reason)
+    share: "str | None" = None                           # "<login>/<name> at <version>"
+    pending: list = field(default_factory=list)          # share names
+
+
+def status(repo) -> Status:
+    repo = Path(repo)
+    large = large_file_bytes(repo)
+    r = run(["git", "symbolic-ref", "--short", "-q", "HEAD"], repo, check=False)
+    branch = r.stdout.strip() or None
+    up = upstream(repo)
+    ahead = None
+    if up:
+        c = run(["git", "rev-list", "--count", "@{u}..HEAD"], repo, check=False)
+        ahead = int(c.stdout) if c.returncode == 0 else None
+    st = Status(branch=branch, upstream=up, ahead=ahead)
+    dvc = _data_status(repo)
+    st.data_changed = sorted(dvc.get("modified") or [])
+    st.data_missing = sorted(dvc.get("deleted") or [])
+    for xy, path, _ in _porcelain(repo):
+        if _is_tracking_file(path):
+            st.data_recorded.append(_output_of(path))
+        elif xy == "??":
+            v = classify(repo / path.rstrip("/"), large)
+            if v.kind == "data":
+                st.probably_data.append((path, v.reason))
+            else:
+                st.code_untracked.append(path)
+        else:
+            st.code_modified.append(path)
+    origin = config_get(repo, SHARE_KEY)
+    if origin:
+        st.share = f"{origin} at {config_get(repo, VERSION_KEY) or '?'}"
+    r = run(["git", "config", "--local", "--name-only", "--get-regexp", r"^fdp-pending\."],
+            repo, check=False)
+    # keys are fdp-pending.<name>.c<commit>; a share name may contain dots
+    st.pending = sorted({".".join(line.split(".")[1:-1]) for line in r.stdout.split() if line})
+    return st
+
+
+def _branch_line(st: Status) -> str:
+    head = f"On branch {st.branch}" if st.branch else "Not on a branch"
+    if st.upstream is None:
+        return f"{head}; no upstream (fdp push uploads data only)"
+    if st.ahead:
+        s = "s" if st.ahead != 1 else ""
+        return f"{head}; {st.ahead} commit{s} ahead of {st.upstream} (fdp push)"
+    return f"{head}; up to date with {st.upstream}"
+
+
+def render(st: Status, short: bool = False) -> str:
+    if short:
+        rows = ([f"DM {p}" for p in st.data_changed] + [f"D! {p}" for p in st.data_missing]
+                + [f"DA {p}" for p in st.data_recorded] + [f" M {p}" for p in st.code_modified]
+                + [f"?? {p}" for p in st.code_untracked]
+                + [f"D? {p}" for p, _ in st.probably_data])
+        return "\n".join(rows)
+    out = [_branch_line(st), ""]
+    if st.data_changed or st.data_missing or st.data_recorded:
+        out.append("Data:")
+        out += [f"  changed:   {p}    fdp commit, or fdp add {p}" for p in st.data_changed]
+        out += [f"  missing:   {p}    fdp pull" for p in st.data_missing]
+        out += [f"  recorded:  {p}    (in the next fdp commit)" for p in st.data_recorded]
+    if st.code_modified or st.code_untracked:
+        out.append("Code:")
+        out += [f"  modified:  {p}    git add {p}" for p in st.code_modified]
+        out += [f"  untracked: {p}" for p in st.code_untracked]
+    if st.probably_data:
+        out.append("Probably data, not added:")
+        out += [f"  {p} ({why})    fdp add {p.rstrip('/')}" for p, why in st.probably_data]
+    if len(out) == 2:
+        out.append("Nothing to commit.")
+    if st.share or st.pending:
+        out.append("")
+    if st.share:
+        out.append(f"Cloned from share {st.share}")
+    out += [f"Share pending: {n} (fdp share {n} checks it)" for n in st.pending]
+    return "\n".join(out)

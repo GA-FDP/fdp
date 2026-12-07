@@ -131,5 +131,92 @@ class TestAdd(unittest.TestCase):
         self.assertEqual(sh(["git", "status", "--porcelain", "keep.txt"], self.r), "")
 
 
+@needs_tools
+class TestStatus(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.t = Path(self.td.name)
+        self.r = make_repo(self.t / "r", files={"a.txt": "a\n", "b.txt": "b\n"})
+
+    def test_clean(self):
+        st = W.status(self.r)
+        self.assertEqual(st.branch, "main")
+        self.assertIsNone(st.upstream)
+        self.assertIn("Nothing to commit", W.render(st))
+
+    def test_data_changed_missing_and_recorded(self):
+        (self.r / "a.txt").write_text("changed\n")
+        (self.r / "b.txt").unlink()
+        (self.r / "new.h5").write_bytes(b"x" * 10)
+        W.add(self.r, ["new.h5"], say=quiet)
+        st = W.status(self.r)
+        self.assertEqual(st.data_changed, ["a.txt"])
+        self.assertEqual(st.data_missing, ["b.txt"])
+        self.assertEqual(st.data_recorded, ["new.h5"])
+        text = W.render(st)
+        self.assertIn("changed:", text)
+        self.assertIn("fdp commit", text)
+        self.assertIn("fdp pull", text)
+
+    def test_code_and_probably_data(self):
+        (self.r / "fit.py").write_text("x = 1\n")
+        sh(["git", "add", "fit.py"], self.r)
+        sh(["git", "commit", "-q", "-m", "code"], self.r)
+        (self.r / "fit.py").write_text("x = 2\n")
+        (self.r / "notes.md").write_text("n\n")
+        (self.r / "scan.h5").write_bytes(b"x" * 200_000)
+        st = W.status(self.r)
+        self.assertEqual(st.code_modified, ["fit.py"])
+        self.assertEqual(st.code_untracked, ["notes.md"])
+        self.assertEqual([p for p, _ in st.probably_data], ["scan.h5"])
+        self.assertIn("fdp add scan.h5", W.render(st))
+
+    def test_untracked_directory_of_data(self):
+        (self.r / "plots").mkdir()
+        (self.r / "plots" / "p.npy").write_bytes(b"x" * 200_000)
+        st = W.status(self.r)
+        self.assertEqual([p for p, _ in st.probably_data], ["plots/"])
+
+    def test_threshold_from_git_config(self):
+        (self.r / "log.txt").write_text("x" * 3_000_000)
+        self.assertEqual(W.status(self.r).code_untracked, ["log.txt"])
+        sh(["git", "config", "fdp.largeFile", "1M"], self.r)
+        self.assertEqual([p for p, _ in W.status(self.r).probably_data], ["log.txt"])
+
+    def test_ahead_of_upstream(self):
+        bare = self.t / "hub.git"
+        sh(["git", "init", "-q", "--bare", str(bare)], self.t)
+        sh(["git", "remote", "add", "origin", str(bare)], self.r)
+        sh(["git", "push", "-q", "-u", "origin", "main"], self.r)
+        sh(["git", "commit", "-q", "--allow-empty", "-m", "e"], self.r)
+        st = W.status(self.r)
+        self.assertEqual((st.upstream, st.ahead), ("origin/main", 1))
+        self.assertIn("1 commit ahead of origin/main", W.render(st))
+
+    def test_share_origin_and_pending(self):
+        sh(["git", "config", "fdp.share", "alice/hl-fit"], self.r)
+        sh(["git", "config", "fdp.shareversion", "20261207T030938Z-5ad8b26"], self.r)
+        sh(["git", "config", "fdp-pending.hl-fit.c" + "0" * 40, "rid"], self.r)
+        text = W.render(W.status(self.r))
+        self.assertIn("Cloned from share alice/hl-fit at 20261207T030938Z-5ad8b26", text)
+        self.assertIn("Share pending: hl-fit", text)
+
+    def test_short(self):
+        (self.r / "a.txt").write_text("changed\n")
+        (self.r / "notes.md").write_text("n\n")
+        lines = W.render(W.status(self.r), short=True).splitlines()
+        self.assertIn("DM a.txt", lines)
+        self.assertIn("?? notes.md", lines)
+
+    def test_fresh_repo_without_commits(self):
+        d = self.t / "fresh"
+        d.mkdir()
+        W.init(d, SESSION, say=quiet)
+        st = W.status(d)
+        self.assertIsNone(st.ahead)
+        W.render(st)                       # must not raise
+
+
 if __name__ == "__main__":
     unittest.main()
