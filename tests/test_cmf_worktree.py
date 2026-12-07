@@ -505,6 +505,45 @@ class TestRm(unittest.TestCase):
         with self.assertRaisesRegex(CmfError, "produced by stage 's'"):
             self.rm("out")
 
+    def test_same_path_twice_and_a_path_inside_a_listed_directory(self):
+        self.rm("a.txt", "a.txt", "data/x", "data")
+        self.assertFalse((self.r / "a.txt").exists())
+        self.assertFalse((self.r / "data").exists())
+        self.assertFalse(any("without it" in m for m in self.said))
+
+    def test_never_committed_data_needs_force(self):
+        (self.r / "new.h5").write_bytes(b"n" * 10)
+        W.add(self.r, ["new.h5"], say=quiet)
+        with self.assertRaisesRegex(CmfError, "never committed"):
+            self.rm("new.h5")
+        self.assertTrue((self.r / "new.h5").exists())
+        self.rm("new.h5", force=True)
+        self.assertFalse((self.r / "new.h5").exists())
+        self.assertFalse((self.r / "new.h5.dvc").exists())
+
+    def test_unrelated_gitignore_edits_are_not_staged(self):
+        with open(self.r / ".gitignore", "a") as f:
+            f.write("*.tmp\n")
+        self.rm("a.txt")
+        self.assertNotIn("M\t.gitignore", self.staged())
+        self.assertIn("*.tmp", (self.r / ".gitignore").read_text())
+        self.assertFalse(self.ignored("a.txt"))
+        self.assertTrue(any("left unstaged" in m for m in self.said))
+
+    def test_pipeline_output_in_a_subdirectory_is_refused(self):
+        (self.r / "p").mkdir()
+        (self.r / "p" / "in").write_text("i\n")
+        sh(["dvc", "stage", "add", "-q", "-n", "mk", "-d", "in", "-o", "out", "cp in out"],
+           self.r / "p")
+        sh(["dvc", "repro", "-q"], self.r / "p")
+        with self.assertRaisesRegex(CmfError, "produced by stage 'mk'"):
+            self.rm("p/out")
+
+    def test_dvc_file_argument_means_its_output(self):
+        self.rm("a.txt.dvc")
+        self.assertFalse((self.r / "a.txt").exists())
+        self.assertIn("D\ta.txt.dvc", self.staged())
+
     def test_next_commit_records_the_removal(self):
         self.rm("a.txt")
         W.commit(self.r, "drop a", say=quiet)
