@@ -503,6 +503,17 @@ class TestPublish(unittest.TestCase):
                          sorted([".dvc/.gitignore", ".dvc/config", ".dvcignore",
                                  ".gitignore", "README.md", "data.dvc"]))
 
+    def test_git_template_dir_is_ignored(self):
+        tmpl = Path(self.td.name) / "tmpl"
+        (tmpl / "info").mkdir(parents=True)
+        (tmpl / "info" / "exclude").write_text("*.md\n*.dvc\n")
+        with unittest.mock.patch.dict(os.environ, {"GIT_TEMPLATE_DIR": str(tmpl)}):
+            self.assertEqual(self._pub()["status"], "ok")
+        repo = F.state_dir(self.s.device, "hl-fits")
+        files = sh(["git", "ls-files"], repo).split()
+        self.assertIn("README.md", files)
+        self.assertIn("data.dvc", files)
+
     def test_title_required(self):
         with self.assertRaisesRegex(CmfError, "title"):
             self._pub(title="")
@@ -668,6 +679,14 @@ class TestPublish(unittest.TestCase):
         self.assertEqual(sorted(p.relative_to(other).as_posix() for p in other.rglob("*")),
                          before)
         self.assertEqual(self._commits(), 1)
+
+    def test_hidden_repo_env_drops_git_template_dir(self):
+        from fdp.cmf.repo import git_env
+        hidden = F.state_dir("d3d", "probe")
+        hidden.mkdir(parents=True)
+        with unittest.mock.patch.dict(os.environ, {"GIT_TEMPLATE_DIR": "/somewhere"}):
+            self.assertFalse("GIT_TEMPLATE_DIR" in git_env(hidden))
+            self.assertIsNone(git_env(Path(self.td.name)))       # a user's repo inherits it
 
     def test_user_repo_keeps_the_user_config(self):
         from fdp.cmf.repo import run

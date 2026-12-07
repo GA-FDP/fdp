@@ -18,7 +18,7 @@ JWT_B = re.compile(rb"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{1
 # The user's git setup that must not reach a hidden folder-share repo.
 _GIT_DROP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
              "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CEILING_DIRECTORIES",
-             "GIT_COMMON_DIR", "GIT_NAMESPACE")
+             "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_TEMPLATE_DIR")
 ISOLATED_GIT = ("-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false")
 
 

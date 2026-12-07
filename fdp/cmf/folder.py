@@ -239,7 +239,8 @@ def _hidden_repo(session, name: str) -> Path:
     repo = state_dir(session.device, name)
     repo.mkdir(parents=True, exist_ok=True)
     if not (repo / ".git" / "HEAD").is_file():
-        run(["git", "init", "-q"], repo)
+        # no template: a user's info/exclude could hide README.md or data.dvc
+        run(["git", "init", "-q", "--template="], repo)
     if not all((repo / p).is_file() for p in (".dvc/config", ".dvc/.gitignore", ".dvcignore")):
         run(["dvc", "init", "-q", "--force"], repo)
     if not (repo / ".gitignore").is_file():
