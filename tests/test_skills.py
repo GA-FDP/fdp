@@ -125,8 +125,12 @@ class TestShippedSkills(unittest.TestCase):
             self.assertTrue(meta["description"].startswith("Use when"))
             self.assertTrue(body.strip())
 
-    def test_registered_and_packaged(self):
-        text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
-        self.assertIn('[project.entry-points."toksearch.llm.skills"]', text)
-        self.assertIn('fdp = "fdp.agent_skills:skills_path"', text)
-        self.assertIn('"agent_skills/*/SKILL.md"', text)
+    def test_registered_for_discovery(self):
+        from importlib.metadata import entry_points
+        from fdp.agent_skills import skills_path
+        from fdp.skills import discover_skill_dirs
+        eps = entry_points(group="toksearch.llm.skills")
+        self.assertIn(("fdp", "fdp.agent_skills:skills_path"),
+                      [(ep.name, ep.value) for ep in eps])
+        self.assertIn((skills_path / "fdp-data-versioning").resolve(),
+                      [Path(d).resolve() for d in discover_skill_dirs()])
