@@ -34,6 +34,11 @@ git history is permanent and every share carries it. `fdp add` it instead, or
 pass `--allow-in-git`. Change the size limit per repo with
 `git config fdp.largeFile 50M`.
 
+`fdp rm PATH` stops tracking PATH as data and deletes it; `fdp rm --cached PATH`
+keeps the file, so you can `git add` it instead. Like `git rm`, it refuses to delete
+changes you have not committed unless you pass `-f`. The next `fdp commit` records
+the removal. Earlier versions stay in the store and in every share already made.
+
 `push` and `share` write, so they need the write tokens from `fdp login
 --write`. Data goes to the device's append-only CMF store (d3d:
 `/fdp-d3d/cmf/store`). Everything there, and every share, is readable by all

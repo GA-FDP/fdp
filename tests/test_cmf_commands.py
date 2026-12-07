@@ -198,6 +198,10 @@ class TestCliWiring(unittest.TestCase):
         self.assertEqual(a.paths, ["x.h5", "y"])
         a = parser.parse_args(["status", "--short"])
         self.assertTrue(a.short)
+        a = parser.parse_args(["rm", "--cached", "-f", "x.h5"])
+        self.assertEqual((a.paths, a.cached, a.force), (["x.h5"], True, True))
+        a = parser.parse_args(["cmf", "rm", "x.h5"])
+        self.assertEqual((a.cached, a.force), (False, False))
         a = parser.parse_args(["commit", "-m", "msg", "-a", "--allow-in-git", "p"])
         self.assertEqual((a.message, a.all, a.allow_in_git, a.paths), ("msg", True, True, ["p"]))
         with self.assertRaises(SystemExit):

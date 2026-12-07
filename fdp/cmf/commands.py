@@ -231,6 +231,10 @@ def do_add(args, cwd="."):
     worktree.add(cwd, args.paths)
 
 
+def do_rm(args, cwd="."):
+    worktree.rm(cwd, args.paths, cached=args.cached, force=args.force)
+
+
 def do_status(args, cwd="."):
     print(worktree.render(worktree.status(root(cwd)), short=args.short))
 
@@ -242,6 +246,14 @@ def do_commit(args, cwd="."):
 
 def _args_add(v):
     v.add_argument("paths", nargs="+", help="Files or directories to track as data")
+
+
+def _args_rm(v):
+    v.add_argument("paths", nargs="+", help="Data files or directories")
+    v.add_argument("--cached", action="store_true",
+                   help="Stop tracking as data but keep the file")
+    v.add_argument("-f", "--force", action="store_true",
+                   help="Delete even if it has changes not yet recorded")
 
 
 def _args_status(v):
@@ -262,6 +274,7 @@ def _args_commit(v):
 VERBS = [
     ("init", do_init, "Set up git and data tracking here", None),
     ("add", do_add, "Track files or directories as data", _args_add),
+    ("rm", do_rm, "Stop tracking data; deletes it unless --cached", _args_rm),
     ("status", do_status, "Code and data changes, and what to run next", _args_status),
     ("commit", do_commit, "git commit, plus your data", _args_commit),
     ("push", do_push, "Upload this repo's data, then git push", None),

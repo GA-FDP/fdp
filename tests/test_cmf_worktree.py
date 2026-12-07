@@ -418,3 +418,95 @@ class TestCommit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@needs_tools
+class TestRm(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.r = make_repo(Path(self.td.name) / "r", files={"a.txt": "a\n"},
+                           dirs={"data": {"x": "x\n", "y": "y\n"}})
+        self.said = []
+
+    def rm(self, *paths, **kw):
+        W.rm(self.r, list(paths), say=self.said.append, **kw)
+
+    def staged(self):
+        return sh(["git", "diff", "--cached", "--name-status"], self.r).splitlines()
+
+    def ignored(self, name):
+        gi = self.r / ".gitignore"
+        return gi.exists() and f"/{name}" in gi.read_text().split()
+
+    def test_file_is_deleted_with_its_tracking(self):
+        self.rm("a.txt")
+        self.assertFalse((self.r / "a.txt").exists())
+        self.assertFalse((self.r / "a.txt.dvc").exists())
+        self.assertIn("D\ta.txt.dvc", self.staged())
+        self.assertFalse(self.ignored("a.txt"))
+        self.assertTrue(any("stay in the store" in m for m in self.said))
+
+    def test_cached_keeps_the_file_and_git_add_then_works(self):
+        self.rm("a.txt", cached=True)
+        self.assertEqual((self.r / "a.txt").read_text(), "a\n")
+        self.assertIn("D\ta.txt.dvc", self.staged())
+        self.assertIn("?? a.txt", sh(["git", "status", "--porcelain"], self.r).splitlines())
+        sh(["git", "add", "a.txt"], self.r)
+        self.assertIn("A\ta.txt", self.staged())
+
+    def test_directory(self):
+        self.rm("data")
+        self.assertFalse((self.r / "data").exists())
+        self.assertIn("D\tdata.dvc", self.staged())
+
+    def test_file_inside_a_data_directory(self):
+        self.rm("data/x")
+        self.assertFalse((self.r / "data" / "x").exists())
+        self.assertTrue((self.r / "data" / "y").exists())
+        self.assertEqual(W.status(self.r).data_changed, ["data"])
+
+    def test_cached_inside_a_data_directory_is_refused(self):
+        with self.assertRaisesRegex(CmfError, "recorded as one piece"):
+            self.rm("data/x", cached=True)
+
+    def test_unrecorded_changes_need_force(self):
+        (self.r / "a.txt").write_text("new\n")
+        with self.assertRaisesRegex(CmfError, "not yet recorded"):
+            self.rm("a.txt")
+        self.assertTrue((self.r / "a.txt").exists())
+        self.rm("a.txt", force=True)
+        self.assertFalse((self.r / "a.txt").exists())
+
+    def test_cached_needs_no_force(self):
+        (self.r / "a.txt").write_text("new\n")
+        self.rm("a.txt", cached=True)
+        self.assertEqual((self.r / "a.txt").read_text(), "new\n")
+
+    def test_code_and_unknown_paths_are_refused(self):
+        (self.r / "run.py").write_text("x\n")
+        sh(["git", "add", "run.py"], self.r)
+        with self.assertRaisesRegex(CmfError, "git rm"):
+            self.rm("run.py")
+        with self.assertRaisesRegex(CmfError, "not tracked as data"):
+            self.rm("nope")
+
+    def test_one_bad_path_changes_nothing(self):
+        with self.assertRaisesRegex(CmfError, "not tracked as data"):
+            self.rm("a.txt", "nope")
+        self.assertTrue((self.r / "a.txt").exists())
+        self.assertTrue((self.r / "a.txt.dvc").exists())
+        self.assertEqual(self.staged(), [])
+
+    def test_pipeline_output_is_refused(self):
+        sh(["dvc", "stage", "add", "-q", "-n", "s", "-d", "a.txt", "-o", "out",
+            "cp a.txt out"], self.r)
+        sh(["dvc", "repro", "-q"], self.r)
+        with self.assertRaisesRegex(CmfError, "produced by stage 's'"):
+            self.rm("out")
+
+    def test_next_commit_records_the_removal(self):
+        self.rm("a.txt")
+        W.commit(self.r, "drop a", say=quiet)
+        self.assertIn("D\ta.txt.dvc",
+                      sh(["git", "show", "--name-status", "--format=", "HEAD"], self.r).splitlines())
