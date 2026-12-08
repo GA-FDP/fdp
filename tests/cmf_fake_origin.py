@@ -52,6 +52,19 @@ class FakeOrigin:
         parts = rel.strip("/").split("/")      # users/<login>/.requests/<id>/request.yaml
         login, rid = parts[1], parts[3]
         req = yaml.safe_load(body)
+        self.last_request = req
+        self._results = getattr(self, "_results", {})
+        if getattr(self, "v1_only", False) and req.get("schema") != "share-request-1":
+            self._results[rid] = (login, {"schema": "share-result-1", "status": "error",
+                                          "errors": ["schema must be share-request-1"]})
+            return
+        tag = req.get("tag")
+        tagfile = self.path(f"/users/{login}/{req['workflow']}/tags/{tag}") if tag else None
+        if tagfile is not None and tagfile.exists():
+            self._results[rid] = (login, {"schema": "share-result-1", "status": "error",
+                                          "errors": [f"tag {tag} already names version "
+                                                     f"{tagfile.read_text().strip()}"]})
+            return
         with self._lock:
             now = datetime.now(timezone.utc)
             while True:
@@ -63,14 +76,27 @@ class FakeOrigin:
         share.mkdir(parents=True)
         shutil.copy(self.path(f"/users/{login}/.requests/{rid}/repo.bundle"),
                     share / "repo.bundle")
+        meta = {k: req[k] for k in ("title", "description", "upstream", "tag", "source")
+                if k in req}
         (share / "SHARE.yaml").write_text(yaml.safe_dump({
-            "schema": "share-1", "login": login, "workflow": req["workflow"],
-            "version": version, "commit": req["commit"], "request": rid,
+            "schema": "share-2" if meta else "share-1", "login": login,
+            "workflow": req["workflow"], "version": version, "commit": req["commit"],
+            "request": rid, **meta,
             "outputs": [{"path": "x", "md5": "0" * 32, "size": 3}]}))
-        result = {"schema": "share-result-1", "status": "ok",
-                  "share": f"users/{login}/{req['workflow']}/{version}",
+        address = f"users/{login}/{req['workflow']}/{version}"
+        if getattr(self, "tag_fails_after_publish", False):
+            # cmfshare 0.3.0 TagError: published, then the tag lost a race
+            self._results[rid] = (login, {"schema": "share-result-1", "status": "error",
+                                          "share": address,
+                                          "errors": [f"shared as {address}, but tag {tag} "
+                                                     "already names version "
+                                                     "20261201T000000Z-0000000"]})
+            return
+        if tagfile is not None:
+            tagfile.parent.mkdir(parents=True, exist_ok=True)
+            tagfile.write_text(version + "\n")
+        result = {"schema": "share-result-1", "status": "ok", "share": address,
                   "objects": 1, "bytes": 3}
-        self._results = getattr(self, "_results", {})
         self._results[rid] = (login, result)
 
     def _handler(origin):
@@ -116,7 +142,11 @@ class FakeOrigin:
                 if rel is None:
                     return
                 p = origin.path(rel)
-                self._send(200 if p.exists() else 404)
+                if not p.is_file():
+                    return self._send(200 if p.exists() else 404)
+                self.send_response(200)                    # a file's real length
+                self.send_header("Content-Length", str(p.stat().st_size))
+                self.end_headers()
 
             def do_GET(self):
                 rel = self._gate("read")
@@ -147,6 +177,9 @@ class FakeOrigin:
                 p.write_bytes(body)
                 if rel.endswith("/request.yaml") and "/.requests/" in rel:
                     origin._share(rel, body)
+                    if getattr(origin, "lose_request_reply", False):
+                        origin.lose_request_reply = False      # one-shot
+                        return self._send(500)                 # accepted; the reply is lost
                 self._send(201)
 
             def do_MKCOL(self):

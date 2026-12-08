@@ -18,6 +18,10 @@ from cmf_helpers import READ, fake_session, make_repo, needs_tools, no_token_in_
 from cmf_fake_origin import FakeOrigin
 
 
+# do_share arguments a plain `fdp share` leaves at their defaults
+NO_META = dict(source=None, title=None, description=None, tag=None, no_upstream=False)
+
+
 @needs_tools
 class TestCommands(unittest.TestCase):
     @classmethod
@@ -125,7 +129,7 @@ class TestCommands(unittest.TestCase):
 
     def test_share_then_clone_then_pull_new_version(self):
         self._run(C.do_share, self.src, name=None, path=[], no_wait=False,
-                  allow_dirty=False)
+                  allow_dirty=False, **NO_META)
         dst = self.t / "sclone"
         self._run(C.do_clone, self.t, source="alice/wf", dir=str(dst), no_pull=False)
         self.assertEqual((dst / "a.txt").read_text(), "a\n")
@@ -134,13 +138,13 @@ class TestCommands(unittest.TestCase):
         sh(["dvc", "add", "-q", "a.txt"], self.src)
         sh(["git", "commit", "-q", "-am", "v2"], self.src)
         self._run(C.do_share, self.src, name=None, path=[], no_wait=False,
-                  allow_dirty=False)
+                  allow_dirty=False, **NO_META)
         self._run(C.do_pull, dst, targets=[])
         self.assertEqual((dst / "a.txt").read_text(), "v2\n")
 
     def test_list_mine(self):
         self._run(C.do_share, self.src, name=None, path=[], no_wait=False,
-                  allow_dirty=False)
+                  allow_dirty=False, **NO_META)
         out = self._run(C.do_list, self.src, login=None, all=False)
         self.assertIn("alice/wf", out)
         self.assertIn("1 version", out)
@@ -253,6 +257,189 @@ class TestCliWiring(unittest.TestCase):
                 C.do_token(SimpleNamespace(device="d3d"))
         self.assertEqual(cm.exception.code, 1)
         self.assertIn("fdp login", err.getvalue())
+
+
+def _parse(argv):
+    return cli.build_parser().parse_args(argv)
+
+
+def _call(argv):
+    """Run argv through the real parser and the _cli wrapper; (stdout, stderr)."""
+    a = _parse(argv)
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), mock.patch("sys.stderr", err):
+        a.func(a)
+    return out.getvalue(), err.getvalue()
+
+
+JWT = "eyJ" + "a" * 10 + "." + "b" * 10 + "." + "c" * 10
+
+
+class TestShareCli(unittest.TestCase):
+    def test_share_help_mentions_folders(self):
+        help_ = {v[0]: v[2] for v in C.VERBS}["share"]
+        self.assertEqual(help_, "Publish this commit, or a folder (--from), as an immutable version")
+
+    def test_share_from_dispatches_to_folder_publish(self):
+        with mock.patch.object(C.folder, "publish") as pub, \
+             mock.patch.object(C, "open_session") as op, \
+             mock.patch.object(C, "share") as sh_:
+            out, _ = _call(["share", "hl-fits", "--from", "/x/results", "--title", "HL fits",
+                            "--tag", "v1"])
+        sh_.assert_not_called()
+        pub.assert_called_once()
+        a, k = pub.call_args
+        self.assertIs(a[0], op.return_value)
+        self.assertEqual((a[1], a[2]), (Path("/x/results"), "hl-fits"))
+        self.assertEqual((k["title"], k["tag"], k["description"], k["wait"]),
+                         ("HL fits", "v1", None, True))
+        self.assertEqual(out, "")            # publish prints its own messages
+
+    def test_share_from_passes_description_and_no_wait(self):
+        with mock.patch.object(C.folder, "publish") as pub, \
+             mock.patch.object(C, "open_session"):
+            _call(["share", "n", "--from", "/x", "--title", "t",
+                   "--description", "what it is", "--no-wait"])
+        k = pub.call_args.kwargs
+        self.assertEqual((k["description"], k["wait"]), ("what it is", False))
+
+    def test_share_from_needs_name_title_and_dir(self):
+        for argv in (["share", "--from", "/x", "--title", "t"],
+                     ["share", "n", "--from", "/x"],
+                     ["share", "n", "--from", "", "--title", "t"]):
+            with mock.patch.object(C.folder, "publish") as pub, \
+                 mock.patch.object(C, "open_session"):
+                with self.assertRaises(SystemExit) as cm:
+                    _call(argv)
+            self.assertEqual(cm.exception.code, 1, argv)
+            pub.assert_not_called()
+
+    def test_share_from_refuses_repo_only_flags(self):
+        for flag in (["--path", "a"], ["--allow-dirty"], ["--no-upstream"]):
+            with mock.patch.object(C.folder, "publish") as pub, \
+                 mock.patch.object(C, "open_session"):
+                with self.assertRaises(SystemExit) as cm:
+                    _call(["share", "n", "--from", "/x", "--title", "t", *flag])
+            self.assertEqual(cm.exception.code, 1, flag)
+            pub.assert_not_called()
+
+    def test_share_from_bad_metadata_is_a_clean_error(self):
+        # check_meta's CmfError reaches the user as "Error: ...", exit 1, and
+        # the JWT-shaped string is never echoed
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(C, "open_session"), mock.patch("sys.stderr", err), \
+             redirect_stdout(io.StringIO()):
+            a = _parse(["share", "n", "--from", td, "--title", JWT, "--description", "d"])
+            with self.assertRaises(SystemExit) as cm:
+                a.func(a)
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn("Error: the title contains a JWT-shaped string", err.getvalue())
+        self.assertNotIn(JWT, err.getvalue())
+
+    def _repo_share(self, argv, upstream="https://github.com/a/b"):
+        with mock.patch.object(C, "share") as sh_, \
+             mock.patch.object(C, "root", return_value=Path("/r")), \
+             mock.patch.object(C, "upstream_url", return_value=upstream), \
+             mock.patch.object(C, "open_session"):
+            out, _ = _call(argv)
+        return sh_, out
+
+    def test_repo_share_sends_title_tag_and_upstream(self):
+        sh_, out = self._repo_share(["share", "n", "--title", "T", "--tag", "v1"])
+        self.assertEqual(sh_.call_args.kwargs["meta"],
+                         {"title": "T", "description": None, "tag": "v1",
+                          "upstream": "https://github.com/a/b"})
+        self.assertIn("Recording upstream https://github.com/a/b (--no-upstream", out)
+        # filled in by default, so a pending request with another upstream resumes
+        self.assertEqual(set(sh_.call_args.kwargs["meta_defaults"]), {"upstream"})
+
+    def test_refused_title_prints_no_upstream_notice(self):
+        with mock.patch.object(C, "share") as sh_, \
+             mock.patch.object(C, "root", return_value=Path("/r")), \
+             mock.patch.object(C, "upstream_url", return_value="https://github.com/a/b"), \
+             mock.patch.object(C, "open_session"):
+            a = _parse(["share", "n", "--title", " padded "])
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), mock.patch("sys.stderr", err):
+                with self.assertRaises(SystemExit):
+                    a.func(a)
+        sh_.assert_not_called()
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("Error: the title must be", err.getvalue())
+
+    def test_share_from_missing_folder(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(C, "open_session"):
+            missing = str(Path(td) / "nope")
+            err = io.StringIO()
+            a = _parse(["share", "n", "--from", missing, "--title", "T"])
+            with redirect_stdout(io.StringIO()), mock.patch("sys.stderr", err):
+                with self.assertRaises(SystemExit):
+                    a.func(a)
+        self.assertIn(f"Error: {missing} is not a directory", err.getvalue())
+        self.assertNotIn("README", err.getvalue())
+
+    def test_repo_share_passes_name_paths_and_flags(self):
+        sh_, _ = self._repo_share(["share", "n", "--path", "a/", "--path", "b",
+                                   "--no-wait", "--allow-dirty"], upstream=None)
+        a, k = sh_.call_args
+        self.assertEqual((a[1], a[2], a[3]), (Path("/r"), "n", ["a/", "b"]))
+        self.assertEqual((k["wait"], k["allow_dirty"]), (False, True))
+
+    def test_no_upstream(self):
+        sh_, out = self._repo_share(["share", "n", "--no-upstream"])
+        self.assertIsNone(sh_.call_args.kwargs["meta"].get("upstream"))
+        self.assertNotIn("Recording upstream", out)
+        self.assertFalse(sh_.call_args.kwargs["meta_defaults"])
+
+    def test_no_https_origin_says_nothing(self):
+        sh_, out = self._repo_share(["share"], upstream=None)
+        self.assertIsNone(sh_.call_args.kwargs["meta"]["upstream"])
+        self.assertIsNone(sh_.call_args.args[2])
+        self.assertEqual(out, "")
+
+    def test_clone_help_mentions_tags(self):
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit):
+            _parse(["clone", "-h"])
+        self.assertIn("<login>/<name>[/<version or tag>]", out.getvalue())
+
+    def _list(self, metas):
+        s = mock.Mock()
+        s.login.return_value = "alice"
+        with mock.patch.object(C, "open_session", return_value=s), \
+             mock.patch.object(C.index, "children", return_value=list(metas)), \
+             mock.patch.object(C.index, "versions",
+                               return_value=["20261201T000000Z-abc1234"]), \
+             mock.patch.object(C.index, "share_yaml",
+                               side_effect=lambda s, t, l, n, v: metas[n]):
+            out, _ = _call(["shares"])
+        return {l.split()[0]: l for l in out.splitlines()}
+
+    def test_shares_shows_titles(self):
+        lines = self._list({"fits": {"commit": "c" * 40, "title": "HL fits, 2019-2024",
+                                     "outputs": [{"size": 2048}]},
+                            "old": {"commit": "d" * 40, "outputs": []}})
+        self.assertTrue(lines["alice/fits"].endswith("1 version  HL fits, 2019-2024"),
+                        lines["alice/fits"])
+        self.assertTrue(lines["alice/old"].endswith("1 version"), lines["alice/old"])
+
+    def test_shares_skips_titles_cmfshare_would_refuse(self):
+        # another user's SHARE.yaml reaches this terminal: no escape sequences
+        lines = self._list({"odd": {"commit": "e" * 40, "title": ["not", "a", "str"]},
+                            "esc": {"commit": "f" * 40, "title": "x\x1b[2Jy"}})
+        self.assertTrue(lines["alice/odd"].endswith("1 version"), lines["alice/odd"])
+        self.assertTrue(lines["alice/esc"].endswith("1 version"), lines["alice/esc"])
+
+    def test_shares_filters_the_commit(self):
+        lines = self._list({"ok": {"commit": "abcdef0123456789" * 2},
+                            "esc": {"commit": "\x1b[2Jabcdef"},
+                            "num": {"commit": 1234567},
+                            "none": {}})
+        self.assertEqual(lines["alice/ok"].split()[2], "abcdef012345")
+        for n in ("esc", "num", "none"):
+            self.assertEqual(lines[f"alice/{n}"].split("  ")[2], "?", lines[f"alice/{n}"])
+        self.assertNotIn("\x1b", "".join(lines.values()))
 
 
 if __name__ == "__main__":

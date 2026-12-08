@@ -49,13 +49,67 @@ def request(method, url, token=None, *, data=None, headers=None):
         raise CmfError(f"{method} {url}: {hide_tokens(str(e))}") from None
 
 
-def put_file(url, token, path) -> int:
-    """Stream a file with PUT; returns the status."""
-    size = os.path.getsize(path)
-    with open(path, "rb") as fh:
-        return request("PUT", url, token, data=fh, headers={
-            "Content-Length": str(size),
-            "Content-Type": "application/octet-stream"})[0]
+class _Bounded:
+    """At most size bytes of fh; a short read means the file shrank."""
+
+    def __init__(self, fh, size, name):
+        self.fh, self.left, self.name = fh, size, name
+
+    def read(self, n=-1):
+        if self.left <= 0:
+            return b""
+        b = self.fh.read(self.left if n is None or n < 0 else min(n, self.left))
+        if not b:
+            raise CmfError(f"{self.name} changed while it was being uploaded; run it again")
+        self.left -= len(b)
+        return b
+
+
+def _stamp(st):
+    return st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def head_info(url, token=None):
+    """(status, Content-Length as an int, or None if absent) of a HEAD.
+    HTTP errors are returned, not raised."""
+    try:
+        with _OPENER.open(_req("HEAD", url, token), timeout=TIMEOUT) as r:
+            status, n = r.status, r.headers.get("Content-Length")
+    except urllib.error.HTTPError as e:
+        return e.code, None
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+        raise CmfError(f"HEAD {url}: {hide_tokens(str(e))}") from None
+    try:
+        return status, int(n) if n is not None else None
+    except ValueError:
+        return status, None
+
+
+def put_file(url, token, path, opener=None, label=None) -> int:
+    """Stream a file with PUT; returns the status. With opener (returns an
+    fd), the file is read from that fd only, never reopened by path, and
+    must not change while it is sent; label names it in that error."""
+    label = label or path
+    headers = {"Content-Type": "application/octet-stream"}
+    if opener is None:
+        size = os.path.getsize(path)
+        with open(path, "rb") as fh:
+            return request("PUT", url, token, data=fh,
+                           headers={"Content-Length": str(size), **headers})[0]
+    fd = opener()
+    try:
+        fh = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with fh:
+        before = os.fstat(fh.fileno())
+        status = request("PUT", url, token, data=_Bounded(fh, before.st_size, label),
+                         headers={"Content-Length": str(before.st_size), **headers})[0]
+        after = os.fstat(fh.fileno())
+    if _stamp(after) != _stamp(before):
+        raise CmfError(f"{label} changed while it was being uploaded; run it again")
+    return status
 
 
 def get_file(url, token, dest) -> None:

@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable, Optional
 
 import yaml
 
@@ -14,7 +15,11 @@ from .repo import _is_tracking_file, run
 @dataclass(frozen=True)
 class Obj:
     md5: str        # 32 hex, plus ".dir" for a directory manifest
-    local: Path     # where it would be in the local cache
+    local: Path     # where it would be in the local cache (or the file itself)
+    # Opens the content and returns an fd; when set, the object is read from
+    # it and never by path (a folder share's open_entry).
+    opener: Optional[Callable[[], int]] = field(default=None, compare=False)
+    label: Optional[str] = field(default=None, compare=False)   # names it in errors
 
     @property
     def is_dir(self) -> bool:
@@ -22,7 +27,7 @@ class Obj:
 
     @property
     def available(self) -> bool:
-        return self.local.is_file()
+        return self.opener is not None or self.local.is_file()
 
     @property
     def relpath(self) -> str:

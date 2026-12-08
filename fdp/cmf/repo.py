@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -14,9 +15,46 @@ VERSION_KEY = "fdp.shareversion"   # the version it is at
 JWT_B = re.compile(rb"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
 
 
-def run(args, cwd, *, check=True):
+# The user's git setup that must not reach a hidden folder-share repo.
+_GIT_DROP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+             "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CEILING_DIRECTORIES",
+             "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_TEMPLATE_DIR")
+ISOLATED_GIT = ("-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false")
+
+
+def shares_root() -> Path:
+    """Where the hidden folder-share repos live (one per device and name)."""
+    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(base) / "fdp" / "shares"
+
+
+def is_hidden(cwd) -> bool:
     try:
-        r = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+        return Path(cwd).resolve().is_relative_to(shares_root().resolve())
+    except OSError:
+        return False
+
+
+def git_env(cwd):
+    """None (inherit everything) for a user's repo. For a hidden folder-share
+    repo, os.environ without the user's git setup: no GIT_DIR and friends, no
+    GIT_CONFIG*, no global or system config, and no GIT_AUTHOR_*/GIT_COMMITTER_*
+    (they beat -c user.name and would put a real identity in the bundle)."""
+    if not is_hidden(cwd):
+        return None
+    env = {k: v for k, v in os.environ.items()
+           if k not in _GIT_DROP
+           and not k.startswith(("GIT_CONFIG", "GIT_AUTHOR_", "GIT_COMMITTER_"))}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    return env
+
+
+def run(args, cwd, *, check=True):
+    env = git_env(cwd)
+    if env is not None and args and args[0] == "git":
+        args = ["git", *ISOLATED_GIT, *args[1:]]
+    try:
+        r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env)
     except FileNotFoundError:
         raise CmfError(f"`{args[0]}` is not installed or not on PATH") from None
     if check and r.returncode != 0:
