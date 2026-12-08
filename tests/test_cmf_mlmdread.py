@@ -8,6 +8,7 @@ from cmf_mlmd_fixture import build
 
 A = "a" * 32
 B = "b" * 32
+C = "c" * 32
 D = "d" * 32 + ".dir"
 
 
@@ -38,6 +39,17 @@ class TestMlmdRead(unittest.TestCase):
         bad.write_text("not sqlite")
         with self.assertRaises(CmfError):
             mlmdread.artifact_md5s(bad, "hello")
+
+    def test_attributed_only_artifacts_are_included(self):
+        mlmd = build(Path(self.td.name) / "attr", {
+            "p": [{"uris": [A], "attributed": [C, "not-an-md5"]}]})
+        self.assertEqual(mlmdread.artifact_md5s(mlmd, "p"), {A, C})
+
+    def test_path_with_uri_special_characters(self):
+        d = Path(self.td.name) / "a#b?c%20d"
+        d.mkdir()
+        mlmd = build(d / "mlmd", {"p": [{"uris": [B]}]})
+        self.assertEqual(mlmdread.artifact_md5s(mlmd, "p"), {B})
 
     def test_opens_read_only(self):
         before = self.mlmd.stat().st_mtime_ns

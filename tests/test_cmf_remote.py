@@ -125,6 +125,13 @@ class TestReadRemote(unittest.TestCase):
         remote.ensure_read_remote(repo, self.s, self.cmd)
         self.assertEqual(sh(["dvc", "remote", "default"], repo).strip(), "mine")
 
+    def test_keeps_an_existing_local_default(self):
+        repo = self._fresh("dflt3")
+        sh(["dvc", "remote", "add", "--local", "-d", "minelocal", "/tmp/elsewhere"], repo)
+        remote.ensure_read_remote(repo, self.s, self.cmd)
+        self.assertEqual(sh(["dvc", "remote", "default"], repo).strip(), "minelocal")
+        self.assertNotIn("remote = fdp", (repo / ".dvc" / "config.local").read_text())
+
     def test_plain_dvc_pull_in_a_git_clone(self):
         dst = Path(self.tmp.name) / "dst"
         sh(["git", "clone", "-q", str(self.src), str(dst)], self.tmp.name)

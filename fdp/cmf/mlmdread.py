@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import urllib.request
 from pathlib import Path
 
 from . import CmfError
@@ -21,7 +22,8 @@ SELECT a.execution_id FROM Association a
 
 def _query(mlmd, sql, args):
     try:
-        db = sqlite3.connect(f"file:{Path(mlmd).resolve()}?mode=ro", uri=True)
+        uri = f"file:{urllib.request.pathname2url(str(Path(mlmd).resolve()))}?mode=ro"
+        db = sqlite3.connect(uri, uri=True)
         try:
             return db.execute(sql, args).fetchall()
         finally:

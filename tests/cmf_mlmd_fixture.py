@@ -15,8 +15,10 @@ CREATE TABLE ExecutionProperty (execution_id INT, name TEXT, is_custom_property 
 
 
 def build(path, pipelines):
-    """pipelines: {label: [{"uris": [...], "commits": [start, end]}, ...]},
-    one dict per execution, each in its own stage."""
+    """pipelines: {label: [{"uris": [...], "commits": [start, end],
+    "attributed": [...]}, ...]}, one dict per execution, each in its own
+    stage. "uris" reach the execution through events; "attributed" uris are
+    attributed to the stage only (no event)."""
     db = sqlite3.connect(path)
     db.executescript(_DDL)
     ctx = art = exe = 0
@@ -40,6 +42,11 @@ def build(path, pipelines):
                 db.execute("INSERT INTO Artifact VALUES (?,?,?,?)", (art, 1, uri, f"x:{uri}"))
                 db.execute("INSERT INTO Event (artifact_id, execution_id, type) "
                            "VALUES (?,?,?)", (art, exe, 4))
+            for uri in e.get("attributed", []):
+                art += 1
+                db.execute("INSERT INTO Artifact VALUES (?,?,?,?)", (art, 1, uri, f"x:{uri}"))
+                db.execute("INSERT INTO Attribution (context_id, artifact_id) "
+                           "VALUES (?,?)", (ctx, art))
     db.commit()
     db.close()
     return path

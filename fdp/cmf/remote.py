@@ -31,7 +31,10 @@ def ensure_read_remote(repo, session, command=None) -> None:
     """Add or refresh `fdp` in .dvc/config.local, and make it the local
     default when no default is set at any level (cmflib's Cmf() needs one,
     and records artifact URLs from it). Never changes a default the user set,
-    another remote, or the committed .dvc/config."""
+    another remote, or the committed .dvc/config. The default goes to
+    .dvc/config.local, which outranks .dvc/config, so a default the repo
+    commits later is hidden in this clone until
+    `dvc remote default --local --unset`."""
     url = dav_url(session)
     cur = run(["dvc", "config", "--local", f"remote.{REMOTE}.url"], repo,
               check=False).stdout.strip()
