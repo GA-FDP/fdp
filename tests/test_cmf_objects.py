@@ -96,3 +96,39 @@ class TestHeadObjects(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import json as _json
+from fdp.cmf.objects import head_objects, objs_for_md5s
+
+
+@needs_tools
+class TestObjsForMd5s(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.repo = make_repo(Path(self.td.name) / "r", files={"a.txt": "a\n"},
+                              dirs={"d": {"x": "x\n", "y": "y\n"}})
+        self.objs = {o.md5: o for o in head_objects(self.repo)}
+        self.dir_md5 = next(m for m in self.objs if m.endswith(".dir"))
+
+    def test_expands_a_cached_dir(self):
+        got = objs_for_md5s(self.repo, {self.dir_md5})
+        self.assertEqual({o.md5 for o in got}, set(self.objs) - {
+            m for m in self.objs if not m.endswith(".dir")
+            and m not in {e["md5"] for e in _json.loads(self.objs[self.dir_md5].local.read_text())}})
+        self.assertTrue(got[-1].is_dir)            # files first, manifests last
+
+    def test_fetches_a_dir_missing_from_the_cache(self):
+        manifest = self.objs[self.dir_md5].local.read_bytes()
+        self.objs[self.dir_md5].local.unlink()
+        calls = []
+        got = objs_for_md5s(self.repo, {self.dir_md5},
+                            fetch_dir=lambda m: calls.append(m) or manifest)
+        self.assertEqual(calls, [self.dir_md5])
+        self.assertEqual(len([o for o in got if not o.is_dir]), 2)
+
+    def test_unfetchable_dir_is_listed_unexpanded(self):
+        self.objs[self.dir_md5].local.unlink()
+        got = objs_for_md5s(self.repo, {self.dir_md5}, fetch_dir=lambda m: None)
+        self.assertEqual([o.md5 for o in got], [self.dir_md5])

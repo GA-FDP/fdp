@@ -97,3 +97,24 @@ def head_objects(repo) -> "list[Obj]":
                 for entry in json.loads(o.local.read_text()):
                     files.setdefault(entry["md5"], obj(entry["md5"]))
     return list(files.values()) + list(dirs.values())
+
+
+def objs_for_md5s(repo, md5s, fetch_dir=None) -> "list[Obj]":
+    """Store objects for these md5s, files first, then .dir manifests, each
+    manifest's entries included. A manifest missing from the local cache is
+    read from fetch_dir(md5) -> bytes | None; if that gives nothing it is
+    listed unexpanded (upload decides whether that matters)."""
+    cache = Path(run(["dvc", "cache", "dir"], repo).stdout.strip())
+    obj = lambda m: Obj(m, cache / "files" / "md5" / m[:2] / m[2:])
+    files, dirs = {}, {}
+    for m in sorted(md5s):
+        o = obj(m)
+        if not o.is_dir:
+            files[m] = o
+            continue
+        dirs[m] = o
+        text = o.local.read_bytes() if o.available else (fetch_dir(m) if fetch_dir else None)
+        if text:
+            for entry in json.loads(text):
+                files.setdefault(entry["md5"], obj(entry["md5"]))
+    return list(files.values()) + list(dirs.values())
