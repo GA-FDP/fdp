@@ -38,7 +38,7 @@ class TestWalk(unittest.TestCase):
         a = es[0]
         self.assertEqual(a.md5, hashlib.md5(b"A").hexdigest())
         self.assertEqual(a.size, 1)
-        self.assertEqual(a.path, self.d / "a.txt")
+        self.assertEqual(a.path, self.d.resolve() / "a.txt")  # walk resolves top (macOS /var -> /private/var)
         self.assertEqual(a.mtime_ns, os.stat(self.d / "a.txt").st_mtime_ns)
 
     def test_refuses_symlinks(self):
