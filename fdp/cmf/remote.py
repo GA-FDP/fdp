@@ -28,8 +28,10 @@ def token_command(session) -> str:
 
 
 def ensure_read_remote(repo, session, command=None) -> None:
-    """Add or refresh `fdp` in .dvc/config.local. Never touches another
-    remote, the default remote, or the committed .dvc/config."""
+    """Add or refresh `fdp` in .dvc/config.local, and make it the local
+    default when no default is set at any level (cmflib's Cmf() needs one,
+    and records artifact URLs from it). Never changes a default the user set,
+    another remote, or the committed .dvc/config."""
     url = dav_url(session)
     cur = run(["dvc", "config", "--local", f"remote.{REMOTE}.url"], repo,
               check=False).stdout.strip()
@@ -37,3 +39,6 @@ def ensure_read_remote(repo, session, command=None) -> None:
         run(["dvc", "remote", "add", "--local", "--force", REMOTE, url], repo)
     run(["dvc", "remote", "modify", "--local", REMOTE, "bearer_token_command",
          command or token_command(session)], repo)
+    d = run(["dvc", "remote", "default"], repo, check=False)
+    if d.returncode or not d.stdout.strip():
+        run(["dvc", "remote", "default", "--local", REMOTE], repo)
