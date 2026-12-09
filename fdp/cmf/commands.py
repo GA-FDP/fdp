@@ -163,13 +163,13 @@ def do_clone(args, cwd="."):
     repo = root(dest)
     if args.no_pull:
         ensure_read_remote(repo, s, token_command(s))
-    else:
-        _pull(repo, s)       # sets up the remote itself
-        if not _no_metadata_given(args) and not metadata.pull_all(repo, s):
-            print(f"Cloned into {dest}")
-            raise CmfError("Cloned with its data, but some metadata was not pulled "
-                           "(see above). Run `fdp pull` in the clone to retry it.")
+        print(f"Cloned into {dest}")
+        return
+    _pull(repo, s)       # sets up the remote itself
     print(f"Cloned into {dest}")
+    if not _no_metadata_given(args) and not metadata.pull_all(repo, s):
+        raise CmfError("Cloned with its data, but some metadata was not pulled "
+                       "(see above). Run `fdp pull` in the clone to retry it.")
 
 
 def do_share(args, cwd="."):

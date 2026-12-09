@@ -56,8 +56,28 @@ class TestMetadataVerbs(unittest.TestCase):
             self.mpush.side_effect = lambda *a, **k: order.append("metadata") or True
             self._run(C.do_push, self.repo, no_metadata=False)
         self.mpush.assert_called_once()
-        self.assertEqual(self.mpush.call_args.args[1], self.s)
+        self.assertIs(self.mpush.call_args.args[1], self.s)
         self.assertEqual(order, ["data", "metadata"])
+
+    def test_failed_upload_sends_no_metadata(self):
+        with mock.patch.object(C, "upload", side_effect=CmfError("upload failed")):
+            with self.assertRaises(CmfError):
+                self._run(C.do_push, self.repo, no_metadata=False)
+        self.mpush.assert_not_called()
+
+    def test_failed_git_push_sends_no_metadata(self):
+        bare = Path(self.td.name) / "hub.git"
+        sh(["git", "init", "-q", "--bare", str(bare)], self.td.name)
+        sh(["git", "remote", "add", "origin", str(bare)], self.repo)
+        sh(["git", "push", "-q", "-u", "origin", "HEAD"], self.repo)
+        hook = bare / "hooks" / "pre-receive"        # the remote now rejects pushes
+        hook.write_text("#!/bin/sh\necho rejected >&2\nexit 1\n")
+        hook.chmod(0o755)
+        sh(["git", "commit", "-q", "--allow-empty", "-m", "more"], self.repo)
+        with self.assertRaises(CmfError) as cm:
+            self._run(C.do_push, self.repo, no_metadata=False)
+        self.assertIn("`git push` failed", str(cm.exception))
+        self.mpush.assert_not_called()
 
     def test_push_no_metadata(self):
         out = self._run(C.do_push, self.repo, no_metadata=True)
@@ -84,8 +104,16 @@ class TestMetadataVerbs(unittest.TestCase):
 
     def test_pull_fetches_metadata_after_data(self):
         self._run(C.do_push, self.repo, no_metadata=True)
-        self._run(C.do_pull, self.repo, targets=[], no_metadata=False)
+        order = []
+        real_pull = C._pull
+        with mock.patch.object(C, "_pull",
+                               side_effect=lambda *a, **k: (order.append("data"),
+                                                            real_pull(*a, **k))[1]):
+            self.mpull.side_effect = lambda *a, **k: order.append("metadata") or True
+            self._run(C.do_pull, self.repo, targets=[], no_metadata=False)
         self.mpull.assert_called_once()
+        self.assertIs(self.mpull.call_args.args[1], self.s)
+        self.assertEqual(order, ["data", "metadata"])
 
     def test_pull_no_metadata(self):
         self._run(C.do_push, self.repo, no_metadata=True)
@@ -109,6 +137,11 @@ class TestMetadataVerbs(unittest.TestCase):
         self._run(C.do_clone, self.td.name, source=str(bare), dir="c1",
                   no_pull=False, no_metadata=False)
         self.assertEqual(self.mpull.call_count, 1)
+        repo_arg, session_arg = self.mpull.call_args.args[:2]
+        self.assertEqual(Path(repo_arg).resolve(),
+                         (Path(self.td.name) / "c1").resolve())
+        self.assertEqual(Path(repo_arg), C.root(Path(self.td.name) / "c1"))
+        self.assertIs(session_arg, self.s)
         out = self._run(C.do_clone, self.td.name, source=str(bare), dir="c2",
                         no_pull=False, no_metadata=True)
         self.assertIn("Metadata: skipped (--no-metadata)", out)
@@ -121,11 +154,14 @@ class TestMetadataVerbs(unittest.TestCase):
         bare = Path(self.td.name) / "hub.git"
         sh(["git", "clone", "-q", "--bare", str(self.repo), str(bare)], self.td.name)
         self.mpull.return_value = False
+        self.mpull.side_effect = lambda *a, **k: print("Metadata: failed") or False
         with self.assertRaises(CmfError) as cm:
             with redirect_stdout(io.StringIO()) as out:
                 C.do_clone(NS(device=None, source=str(bare), dir="c1",
                               no_pull=False, no_metadata=False), cwd=self.td.name)
-        self.assertIn("Cloned into", out.getvalue())
+        text = out.getvalue()
+        self.assertEqual(text.count("Cloned into"), 1)
+        self.assertLess(text.index("Cloned into"), text.index("Metadata"))
         self.assertIn("some metadata was not pulled", str(cm.exception))
         self.assertIn("fdp pull", str(cm.exception))
         self.assertEqual((Path(self.td.name) / "c1" / "a.txt").read_text(), "a\n")
