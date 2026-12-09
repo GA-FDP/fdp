@@ -15,29 +15,23 @@ Not thread-safe: os.chdir is process-wide and cmflib swaps CONFIG_FILE."""
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import os
-import re
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-MIN = (0, 2, 0)
 MLMD = "mlmd"
-
-
-def _version():
-    try:
-        return version("cmflib")
-    except PackageNotFoundError:
-        return None
+# Modules the patched cmflib (ga/cmflib-0.2.0) adds. Its published build
+# reports version 0.1.0 (pip uses upstream's pyproject), so fdp checks for
+# these instead of a version.
+_NEEDS = ("cmflib", "cmflib.metadata_transfer", "cmflib.pipeline_identity")
 
 
 def available() -> bool:
-    """cmflib >=0.2.0 is installed (a pre-release of 0.2.0 counts)."""
-    v = _version()
-    if not v:
+    """The patched cmflib (0.2.0's metadata push/pull API) is installed."""
+    try:
+        return all(importlib.util.find_spec(m) is not None for m in _NEEDS)
+    except (ImportError, ValueError):   # ModuleNotFoundError: no parent package
         return False
-    nums = tuple(int(x) for x in re.findall(r"\d+", v)[:3])
-    return nums >= MIN
 
 
 @contextlib.contextmanager

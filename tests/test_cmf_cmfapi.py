@@ -95,21 +95,42 @@ class TestCmfApi(unittest.TestCase):
         with mock.patch.dict(sys.modules, mods):
             self.assertIs(cmfapi.server_auth(), mods["cmflib.utils.server_auth"])
 
-    def test_available_needs_0_2_0(self):
-        for v, want in (("0.1.1", False), ("0.2.0", True), ("0.2.0rc1", True),
-                        ("0.10.0", True), (None, False)):
-            with mock.patch.object(cmfapi, "_version", return_value=v):
-                self.assertEqual(cmfapi.available(), want, v)
+    def _specs(self, present):
+        def find_spec(name):
+            # like importlib: a submodule of a missing package raises
+            if "." in name and "cmflib" not in present:
+                raise ModuleNotFoundError(name)
+            return object() if name in present else None
+        return mock.patch.object(cmfapi.importlib.util, "find_spec", side_effect=find_spec)
+
+    def test_available_without_cmflib(self):
+        with self._specs(set()):
+            self.assertFalse(cmfapi.available())
+
+    def test_available_with_an_old_cmflib(self):
+        # stock cmflib: no metadata_transfer / pipeline_identity
+        with self._specs({"cmflib", "cmflib.cmf"}):
+            self.assertFalse(cmfapi.available())
+        with self._specs({"cmflib", "cmflib.cmf", "cmflib.pipeline_identity"}):
+            self.assertFalse(cmfapi.available())
+
+    def test_available_with_the_patched_cmflib(self):
+        # the patched 0.2.0rc1 reports version 0.1.0; only its modules count
+        with self._specs({"cmflib", "cmflib.cmf", "cmflib.metadata_transfer",
+                          "cmflib.pipeline_identity"}):
+            self.assertTrue(cmfapi.available())
+
+    def test_find_spec_errors_mean_unavailable(self):
+        for exc in (ModuleNotFoundError("cmflib"), ImportError("x"), ValueError("x")):
+            with mock.patch.object(cmfapi.importlib.util, "find_spec", side_effect=exc):
+                self.assertFalse(cmfapi.available(), exc)
 
     def test_no_cmflib_installed(self):
         # importing cmfapi needs no cmflib; available() says no
         with mock.patch.dict(sys.modules, {"cmflib": None}):
-            with mock.patch.object(cmfapi, "version",
-                                   side_effect=cmfapi.PackageNotFoundError("cmflib")):
-                self.assertFalse(cmfapi.available())
+            self.assertFalse(cmfapi.available())
             with self.assertRaises(ImportError):
                 cmfapi.push(self.repo, "https://x", "hello", None)
-
 
 if __name__ == "__main__":
     unittest.main()

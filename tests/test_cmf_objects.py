@@ -132,3 +132,60 @@ class TestObjsForMd5s(unittest.TestCase):
         self.objs[self.dir_md5].local.unlink()
         got = objs_for_md5s(self.repo, {self.dir_md5}, fetch_dir=lambda m: None)
         self.assertEqual([o.md5 for o in got], [self.dir_md5])
+
+
+@needs_tools
+class TestObjsForMd5sValidation(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.repo = make_repo(Path(self.td.name) / "r", files={"a.txt": "a\n"})
+        self.cache = Path(self.td.name) / "r" / ".dvc" / "cache"
+
+    def assertRefused(self, md5s, needle, **kw):
+        with self.assertRaises(CmfError) as cm:
+            objs_for_md5s(self.repo, md5s, **kw)
+        msg = str(cm.exception)
+        self.assertIn(needle, msg)
+        self.assertNotIn(str(self.cache), msg)
+        return msg
+
+    def test_bad_md5s_are_refused(self):
+        for bad in ("../../x", "../../" + "0" * 30 + ".dir", "A" * 32,
+                    "0" * 31, "0" * 32 + ".dirx", "0" * 32 + "/..", ""):
+            self.assertRefused({bad}, repr(bad[:40]))
+
+    def test_long_bad_value_is_truncated(self):
+        msg = self.assertRefused({"x" * 500}, "x" * 40)
+        self.assertNotIn("x" * 100, msg)
+
+    def _fetch(self, data):
+        m = md5_bytes(data) + ".dir"
+        return m, (lambda _m: data)
+
+    def test_bad_manifest_entries_are_refused(self):
+        for data in (b'[{"md5": "../../etc/passwd", "relpath": "p"}]',
+                     b'[{"md5": "' + b"0" * 32 + b'.dir", "relpath": "p"}]'):
+            m, fetch = self._fetch(data)
+            self.assertRefused({m}, "manifest", fetch_dir=fetch)
+
+    def test_malformed_manifests_are_refused(self):
+        for data in (b"not json", b'{"md5": "x"}', b'[{"relpath": "p"}]',
+                     b'["' + b"0" * 32 + b'"]', b'[{"md5": 5}]', b"\xff\xfe"):
+            m, fetch = self._fetch(data)
+            self.assertRefused({m}, "manifest", fetch_dir=fetch)
+
+    def test_fetched_manifest_must_match_its_md5(self):
+        data = _json.dumps([{"md5": "0" * 32, "relpath": "p"}]).encode()
+        m = "1" * 32 + ".dir"
+        self.assertRefused({m}, "does not match", fetch_dir=lambda _m: data)
+
+    def test_a_good_fetched_manifest_is_expanded(self):
+        data = _json.dumps([{"md5": "0" * 32, "relpath": "p"}]).encode()
+        m, fetch = self._fetch(data)
+        got = objs_for_md5s(self.repo, {m}, fetch_dir=fetch)
+        self.assertEqual([o.md5 for o in got], ["0" * 32, m])
+
+
+def md5_bytes(data):
+    return hashlib.md5(data).hexdigest()
