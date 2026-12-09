@@ -581,6 +581,21 @@ class TestCommitPointer(unittest.TestCase):
         files = sh(["git", "show", "--name-only", "--format=", "HEAD"], self.repo).split()
         self.assertEqual(sorted(files), [".fdp/pipelines", "code.py"])
 
+    def test_identity_written_into_tracked_mlmd_is_committed(self):
+        repo = make_repo(Path(self.td.name) / "t", files={"mlmd": "v1\n"})
+        before = sh(["git", "show", "HEAD:mlmd.dvc"], repo)
+
+        def write_identity(mlmd):
+            Path(mlmd).write_text("v1 + identity\n")
+            return [NS(label="hello", server_name=PIPELINE, uuid="0" * 32)]
+
+        with mock.patch.object(pointer.cmfapi, "ensure_identities", side_effect=write_identity):
+            W.commit(repo, "m", say=quiet)
+        files = sh(["git", "show", "--name-only", "--format=", "HEAD"], repo).split()
+        self.assertEqual(sorted(files), [".fdp/pipelines", "mlmd.dvc"])
+        self.assertNotEqual(sh(["git", "show", "HEAD:mlmd.dvc"], repo), before)
+        self.assertEqual(sh(["dvc", "status", "-q"], repo).strip(), "")
+
     def test_no_mlmd_no_pointer(self):
         (self.repo / "code.py").write_text("x = 1\n")
         sh(["git", "add", "code.py"], self.repo)

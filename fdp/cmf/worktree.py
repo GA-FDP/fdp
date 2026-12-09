@@ -367,6 +367,10 @@ def commit(cwd, message, *, all_=False, paths=(), allow_in_git=False, say=print)
     staged first. Never -a unless asked."""
     repo = root(cwd)
     large = large_file_bytes(repo)
+    # The repo's pipelines, so that pull and clone know what metadata to
+    # fetch. First: giving a pipeline an identity writes to mlmd, which the
+    # data step below then re-records if mlmd is tracked.
+    pointer.refresh(repo, say)
     # dvc lists a changed directory output as "dir/"
     changed = sorted(c.rstrip("/") for c in _data_status(repo).get("modified") or [])
     pathspec = []
@@ -406,8 +410,7 @@ def commit(cwd, message, *, all_=False, paths=(), allow_in_git=False, say=print)
     if changed:
         run(["dvc", "commit", "-f", "-q", *changed], repo)
         say("data: re-recorded " + ", ".join(changed))
-    # the repo's pipelines, so that pull and clone know what metadata to fetch
-    if pointer.refresh(repo, say) or (repo / pointer.PATH).is_file():
+    if (repo / pointer.PATH).is_file():
         if run(["git", "status", "--porcelain", "--", pointer.PATH], repo).stdout.strip():
             run(["git", "add", "--", pointer.PATH], repo)
             if pathspec:

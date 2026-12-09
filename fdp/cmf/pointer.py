@@ -1,7 +1,10 @@
 """.fdp/pipelines: the server names of this repo's CMF pipelines, committed
 so that pull and clone know what to fetch. One name per line, sorted. Names
 are never dropped automatically (a clone whose metadata pull failed must not
-erase them)."""
+erase them).
+
+The file is machine-written: refresh rewrites it, and comments are not kept.
+Blank lines and lines starting with "#" are skipped when reading."""
 from __future__ import annotations
 
 import re
@@ -9,19 +12,30 @@ from pathlib import Path
 
 from . import cmfapi
 from .repo import run
+from .session import hide_tokens
 
 PATH = ".fdp/pipelines"
-# <slug>-<12 hex>; the slug is at most 40 characters of [A-Za-z0-9_.-]
-NAME = re.compile(r"[A-Za-z0-9_.-]{1,40}-[0-9a-f]{12}")
+NO_CMFLIB = "cmflib with metadata push/pull (ga-fdp cmflib 0.2.0 or later) not found"
+MAX_NAME = 256
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def valid_name(name: str) -> bool:
+    """A server name as fdp accepts it: `<label>-<12 hex>` for pipelines with
+    an identity, or a stock pipeline's bare label, which may be any text.
+    Names travel in JSON bodies, never URLs, so this only keeps the file
+    line-oriented and unambiguous."""
+    return (0 < len(name) <= MAX_NAME and name == name.strip()
+            and not name.startswith("#") and not _CONTROL.search(name))
 
 
 def _parse(text):
     names, bad = [], []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
+    for line in text.split("\n"):
+        line = line.removesuffix("\r")
+        if not line.strip() or line.startswith("#"):
             continue
-        (names if NAME.fullmatch(line) else bad).append(line)
+        (names if valid_name(line) else bad).append(line)
     return sorted(set(names)), bad
 
 
@@ -47,11 +61,19 @@ def refresh(repo, say) -> bool:
     if not mlmd.exists():
         return False
     if not cmfapi.available():
-        say(f"note: {cmfapi.MLMD} found but cmflib >=0.2.0 is not installed; "
+        say(f"note: {cmfapi.MLMD} found but {NO_CMFLIB}; {PATH} not updated")
+        return False
+    try:
+        ids = cmfapi.ensure_identities(mlmd)
+    except Exception as exc:    # sqlite, cmflib: fdp commit must still finish
+        first = (str(exc).splitlines() or [type(exc).__name__])[0]
+        say(f"note: could not read pipelines from {cmfapi.MLMD} ({hide_tokens(first)}); "
             f"{PATH} not updated")
         return False
-    names = sorted(set(read_worktree(repo))
-                   | {i.server_name for i in cmfapi.ensure_identities(mlmd)})
+    found = {i.server_name for i in ids}
+    for n in sorted(n for n in found if not valid_name(n)):
+        say(f"note: pipeline {n!r} has a name {PATH} cannot hold; it is not listed")
+    names = sorted(set(read_worktree(repo)) | {n for n in found if valid_name(n)})
     text = "".join(n + "\n" for n in names)
     p = repo / PATH
     if p.is_file() and p.read_text() == text:

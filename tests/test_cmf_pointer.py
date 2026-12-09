@@ -56,15 +56,59 @@ class TestPointer(unittest.TestCase):
         (self.repo / "mlmd").write_bytes(b"")
         with self._avail(False):
             self.assertFalse(pointer.refresh(self.repo, self.say.append))
-        self.assertIn("cmflib", self.say[0])
+        self.assertIn("cmflib with metadata push/pull (ga-fdp cmflib 0.2.0 or later) "
+                      "not found", self.say[0])
 
     def test_read_committed_and_bad_lines(self):
         (self.repo / ".fdp").mkdir()
-        (self.repo / ".fdp" / "pipelines").write_text(f"{H}\n../etc\n\n")
+        (self.repo / ".fdp" / "pipelines").write_text(f"{H}\n bad\n\n")
         sh(["git", "add", ".fdp/pipelines"], self.repo)
         sh(["git", "commit", "-q", "-m", "p"], self.repo)
         names, bad = pointer.read_committed(self.repo)
-        self.assertEqual((names, bad), ([H], ["../etc"]))
+        self.assertEqual((names, bad), ([H], [" bad"]))
+
+    def test_mlmd_read_error_is_a_note(self):
+        (self.repo / "mlmd").write_bytes(b"")
+        jwt = "eyJ" + "a" * 20 + "." + "b" * 20 + "." + "c" * 20
+        boom = mock.patch.object(pointer.cmfapi, "ensure_identities",
+                                 side_effect=RuntimeError(f"bad {jwt}\nsecond line"))
+        with self._avail(), boom:
+            self.assertFalse(pointer.refresh(self.repo, self.say.append))
+        self.assertEqual(len(self.say), 1)
+        self.assertTrue(self.say[0].startswith("note: could not read pipelines from mlmd (bad "))
+        self.assertTrue(self.say[0].endswith("); .fdp/pipelines not updated"))
+        self.assertNotIn(jwt, self.say[0])
+        self.assertNotIn("second line", self.say[0])
+        self.assertFalse((self.repo / ".fdp" / "pipelines").exists())
+
+    def test_bare_stock_names_are_kept(self):
+        (self.repo / "mlmd").write_bytes(b"")
+        with self._avail(), self._ids("my pipeline", H):
+            self.assertTrue(pointer.refresh(self.repo, self.say.append))
+        self.assertEqual(pointer.read_worktree(self.repo), [H, "my pipeline"])
+
+    def test_unlistable_name_is_skipped_with_a_note(self):
+        (self.repo / "mlmd").write_bytes(b"")
+        with self._avail(), self._ids("two\nlines", H):
+            self.assertTrue(pointer.refresh(self.repo, self.say.append))
+        self.assertEqual((self.repo / ".fdp" / "pipelines").read_text(), f"{H}\n")
+        self.assertIn("'two\\nlines'", self.say[0])
+
+    def test_name_rules(self):
+        for ok in (S, "my pipeline", "Hello", "x" * 256, "a#b"):
+            self.assertTrue(pointer.valid_name(ok), ok)
+        for bad in ("", " lead", "trail ", "#c", "x" * 257, "a\tb", "a\x00b", "a\x7fb",
+                    "a\x1fb"):
+            self.assertFalse(pointer.valid_name(bad), repr(bad))
+
+    def test_comments_and_blanks_skipped(self):
+        (self.repo / ".fdp").mkdir()
+        (self.repo / ".fdp" / "pipelines").write_text(
+            f"# written by fdp\n\n{H}\n   \nmy pipeline\n x\n")
+        sh(["git", "add", ".fdp/pipelines"], self.repo)
+        sh(["git", "commit", "-q", "-m", "p"], self.repo)
+        self.assertEqual(pointer.read_committed(self.repo), ([H, "my pipeline"], [" x"]))
+        self.assertEqual(pointer.read_worktree(self.repo), [H, "my pipeline"])
 
     def test_read_committed_absent(self):
         self.assertEqual(pointer.read_committed(self.repo), (None, []))
