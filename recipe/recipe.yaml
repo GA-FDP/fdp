@@ -81,6 +81,13 @@ requirements:
     # >=2.14.1: fdp no longer emits XRD_* vars, and an older ptdata reads
     # through libfdpio2 and XRootD, which need them.
     - ptdata >=2.14.1
+    # cmflib is optional (fdp works without the CMF stack, e.g. for MAST), but
+    # fdp push/pull/clone/commit call cmflib 0.2.0's API when it is installed:
+    # pipeline identities, metadata_push/pull with token=, server_auth.
+    # >=0.2.0rc1, not >=0.2.0: in conda ordering 0.2.0rc1 < 0.2.0, and the rc
+    # (ga-fdp/label/staging) is what fdp's staging build is tested with
+    # before the joint bless; the final 0.2.0 satisfies it too.
+    - cmflib >=0.2.0rc1
 
 tests:
   - script:
