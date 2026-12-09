@@ -55,6 +55,7 @@ class Session:
     store_path: str
     users_path: str
     tokens: object
+    cmf_server: object = None
 
     @property
     def store_url(self) -> str:
@@ -94,4 +95,4 @@ def open_session(device=None) -> Session:
             msg += "; devices with one: " + ", ".join(have)
         raise CmfError(msg)
     return Session(handle.schema.name, loc.write_url, loc.store_path,
-                   loc.users_path, AuthTokens(handle))
+                   loc.users_path, AuthTokens(handle), auth.cmf_server(handle))

@@ -64,6 +64,38 @@ folder to share it.
 - Once the user has said yes to a share (name and audience), run it; don't
   ask again.
 
+## CMF metadata (cmf-server)
+
+If the device's catalog names a cmf-server, fdp carries the CMF metadata
+with the data. `fdp commit` and `fdp push` need an `mlmd` at the repo root
+(cmflib's default); `fdp pull` and `fdp clone` need a committed
+`.fdp/pipelines`. Without them the step prints one "Metadata: skipped" line.
+
+- `fdp commit` records the repo's pipelines in `.fdp/pipelines` (committed;
+  one server name per line, `<label>-<12 hex>`). Removing a name is a hand edit.
+- `fdp push` uploads the data, git pushes, then sends each pipeline. Every
+  artifact the metadata names must be in the store: fdp uploads missing ones
+  from the local cache and holds back a pipeline whose objects are gone. The
+  report is a `Metadata: <url>` header, then lines per pipeline; it exits
+  nonzero if any was not sent. The data is in the store either way, and
+  running `fdp push` again retries only the metadata.
+- `fdp pull` and `fdp clone` fetch the pipelines listed in `.fdp/pipelines`
+  into `mlmd`. A name not yet on the server is a note, not an error.
+  `fdp clone --no-pull` or a plain `git clone` brings no metadata; run
+  `fdp pull`.
+- `--no-metadata` skips it on push, pull and clone.
+- Login: `CMF_SERVER_TOKEN` or `CMF_SERVER_TOKEN_FILE`, then the login cache
+  shared with `cmf server login`, then a prompt (a device code when the
+  server has a public client; a password only over https or to localhost).
+  Never pass a token on the command line.
+- `mlmd` is local state: do not commit it or `fdp add` it. `fdp init` puts
+  `/mlmd` in `.gitignore`, and `fdp commit` adds it to older repos. If
+  `fdp commit` says mlmd is staged, run `git rm --cached mlmd`.
+- When no DVC default remote is set, fdp makes `fdp` the default in
+  `.dvc/config.local`. That outranks `.dvc/config`, so a default the repo
+  commits later stays hidden in this clone until
+  `dvc remote default --local --unset`.
+
 ## When fdp refuses
 
 | Message | Do |

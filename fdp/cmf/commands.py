@@ -15,6 +15,7 @@ from ..devices import resolve_for_capability
 from . import CmfError
 from . import folder
 from . import index
+from . import metadata
 from .dvcrun import pull_data
 from .http import get_file
 from .objects import head_objects
@@ -54,6 +55,14 @@ def _pull(repo, s, targets=()):
     pull_data(repo, s, targets, command=token_command(s))
 
 
+def _no_metadata_given(args) -> bool:
+    """True, after the one skip line, when --no-metadata was given."""
+    if getattr(args, "no_metadata", False):
+        print("Metadata: skipped (--no-metadata)")
+        return True
+    return False
+
+
 def do_push(args, cwd="."):
     repo = root(cwd)
     dirty = tracked_dirty(repo)
@@ -66,10 +75,14 @@ def do_push(args, cwd="."):
     ensure_read_remote(repo, s, token_command(s))
     if upstream(repo) is None:
         print("No upstream branch: data uploaded; nothing to git push.")
-        return
-    if subprocess.run(["git", "push"], cwd=repo).returncode:
+    elif subprocess.run(["git", "push"], cwd=repo).returncode:
         raise CmfError("Data is in the store, but `git push` failed. Pull, merge, "
                        "then run `fdp push` again.")
+    if _no_metadata_given(args):
+        return
+    if not metadata.push_all(repo, s):
+        raise CmfError("The data is in the store, but some metadata was not sent "
+                       "(see above). Run `fdp push` again to retry it.")
 
 
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -118,6 +131,9 @@ def do_pull(args, cwd="."):
                            "have diverged. Run `git pull` or `git pull --rebase` "
                            "yourself, then `fdp pull`.")
     _pull(repo, s, args.targets)
+    if not _no_metadata_given(args) and not metadata.pull_all(repo, s):
+        raise CmfError("The data is pulled, but some metadata was not (see above). "
+                       "Run `fdp pull` again to retry it.")
 
 
 def do_clone(args, cwd="."):
@@ -147,9 +163,13 @@ def do_clone(args, cwd="."):
     repo = root(dest)
     if args.no_pull:
         ensure_read_remote(repo, s, token_command(s))
-    else:
-        _pull(repo, s)       # sets up the remote itself
+        print(f"Cloned into {dest}")
+        return
+    _pull(repo, s)       # sets up the remote itself
     print(f"Cloned into {dest}")
+    if not _no_metadata_given(args) and not metadata.pull_all(repo, s):
+        raise CmfError("Cloned with its data, but some metadata was not pulled "
+                       "(see above). Run `fdp pull` in the clone to retry it.")
 
 
 def do_share(args, cwd="."):
@@ -228,14 +248,26 @@ def do_token(args):
     print(tok)
 
 
+def _no_metadata(v):
+    v.add_argument("--no-metadata", action="store_true",
+                   help="Leave the CMF metadata out (cmf-server)")
+
+
+def _args_push(v):
+    _no_metadata(v)
+
+
 def _args_pull(v):
     v.add_argument("targets", nargs="*", help="Only these outputs")
+    _no_metadata(v)
 
 
 def _args_clone(v):
     v.add_argument("source", help="git URL, or <login>/<name>[/<version or tag>]")
     v.add_argument("dir", nargs="?", default=None)
-    v.add_argument("--no-pull", action="store_true", help="Code only")
+    v.add_argument("--no-pull", action="store_true",
+                   help="Code only (no data, no metadata)")
+    _no_metadata(v)
 
 
 def _args_share(v):
@@ -314,8 +346,8 @@ VERBS = [
     ("rm", do_rm, "Stop tracking data; deletes it unless --cached", _args_rm),
     ("status", do_status, "Code and data changes, and what to run next", _args_status),
     ("commit", do_commit, "git commit, plus your data", _args_commit),
-    ("push", do_push, "Upload this repo's data, then git push", None),
-    ("pull", do_pull, "git pull (or the share's newest version), then data", _args_pull),
+    ("push", do_push, "Upload this repo's data, git push, then its CMF metadata", _args_push),
+    ("pull", do_pull, "git pull (or the share's newest version), then data and CMF metadata", _args_pull),
     ("clone", do_clone, "Clone a git URL or a share, with its data", _args_clone),
     ("share", do_share, "Publish this commit, or a folder (--from), as an immutable version", _args_share),
     ("shares", do_list, "List shares (yours by default)", _args_shares),

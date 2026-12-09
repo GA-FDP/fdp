@@ -1,7 +1,9 @@
 """The DVC objects a commit references, from its committed .dvc/dvc.lock."""
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
@@ -96,4 +98,62 @@ def head_objects(repo) -> "list[Obj]":
             if o.available:
                 for entry in json.loads(o.local.read_text()):
                     files.setdefault(entry["md5"], obj(entry["md5"]))
+    return list(files.values()) + list(dirs.values())
+
+
+_MD5 = re.compile(r"[0-9a-f]{32}(\.dir)?")
+_FILE_MD5 = re.compile(r"[0-9a-f]{32}")
+
+
+def _bad(value) -> str:
+    return repr(str(value)[:40])
+
+
+def _manifest_md5s(m, data) -> list:
+    """The file md5s a .dir manifest lists; CmfError if it is malformed."""
+    try:
+        entries = json.loads(data)
+    except (ValueError, UnicodeDecodeError):
+        raise CmfError(f"manifest {m}: not valid JSON") from None
+    if not isinstance(entries, list):
+        raise CmfError(f"manifest {m}: not a list of entries")
+    out = []
+    for e in entries:
+        v = e.get("md5") if isinstance(e, dict) else None
+        if not isinstance(v, str):
+            raise CmfError(f"manifest {m}: an entry without an md5")
+        if not _FILE_MD5.fullmatch(v):
+            raise CmfError(f"manifest {m}: bad md5 {_bad(v)}")
+        out.append(v)
+    return out
+
+
+def objs_for_md5s(repo, md5s, fetch_dir=None) -> "list[Obj]":
+    """Store objects for these md5s, files first, then .dir manifests, each
+    manifest's entries included. A manifest missing from the local cache is
+    read from fetch_dir(md5) -> bytes | None and checked against its md5; if
+    that gives nothing it is listed unexpanded (upload decides whether that
+    matters). md5s come from mlmd, so each is validated before it becomes a
+    cache path: CmfError for a bad md5 or a malformed manifest."""
+    for m in md5s:
+        if not isinstance(m, str) or not _MD5.fullmatch(m):
+            raise CmfError(f"not a DVC md5: {_bad(m)}")
+    cache = Path(run(["dvc", "cache", "dir"], repo).stdout.strip())
+    obj = lambda m: Obj(m, cache / "files" / "md5" / m[:2] / m[2:])
+    files, dirs = {}, {}
+    for m in sorted(md5s):
+        o = obj(m)
+        if not o.is_dir:
+            files[m] = o
+            continue
+        dirs[m] = o
+        if o.available:
+            data = o.local.read_bytes()
+        else:
+            data = fetch_dir(m) if fetch_dir else None
+            if data and hashlib.md5(data).hexdigest() != m[:32]:
+                raise CmfError(f"fetched manifest {m} does not match its md5")
+        if data:
+            for f in _manifest_md5s(m, data):
+                files.setdefault(f, obj(f))
     return list(files.values()) + list(dirs.values())

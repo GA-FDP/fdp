@@ -50,6 +50,12 @@ pyyaml = "*"
 # envs never collide) is unverified in fdp's own CI.
 toksearch_d3d = ">=0.18.2"
 toksearch_mast = "*"
+# Dev-env-only: the real-cmflib tests (tests/test_cmf_cmflib_live.py). Not a
+# run dependency: the recipe carries only a run constraint, so a device
+# without a cmf-server (MAST) never installs the CMF stack. The floor names
+# the rc so the solver cannot fall back to 0.1.1 while 0.2.0 sits in
+# ga-fdp/label/staging as 0.2.0rc1.
+cmflib = ">=0.2.0rc1"
 
 [tasks]
 build = "pip install -e . --no-deps"

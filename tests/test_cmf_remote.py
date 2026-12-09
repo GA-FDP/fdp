@@ -109,6 +109,29 @@ class TestReadRemote(unittest.TestCase):
                  sh(["dvc", "remote", "list"], self.src).splitlines() if l.strip()]
         self.assertEqual(names, ["fdp"])
 
+    def _fresh(self, name):
+        return make_repo(Path(self.td.name) / name, files={"a.txt": "a\n"})
+
+    def test_sets_fdp_as_default_when_none(self):
+        repo = self._fresh("dflt1")
+        remote.ensure_read_remote(repo, self.s, self.cmd)
+        self.assertEqual(sh(["dvc", "remote", "default"], repo).strip(), "fdp")
+        self.assertIn("remote = fdp", (repo / ".dvc" / "config.local").read_text())
+        self.assertNotIn("remote = fdp", (repo / ".dvc" / "config").read_text())
+
+    def test_leaves_a_users_default_alone(self):
+        repo = self._fresh("dflt2")
+        sh(["dvc", "remote", "add", "-d", "mine", "/tmp/elsewhere"], repo)
+        remote.ensure_read_remote(repo, self.s, self.cmd)
+        self.assertEqual(sh(["dvc", "remote", "default"], repo).strip(), "mine")
+
+    def test_keeps_an_existing_local_default(self):
+        repo = self._fresh("dflt3")
+        sh(["dvc", "remote", "add", "--local", "-d", "minelocal", "/tmp/elsewhere"], repo)
+        remote.ensure_read_remote(repo, self.s, self.cmd)
+        self.assertEqual(sh(["dvc", "remote", "default"], repo).strip(), "minelocal")
+        self.assertNotIn("remote = fdp", (repo / ".dvc" / "config.local").read_text())
+
     def test_plain_dvc_pull_in_a_git_clone(self):
         dst = Path(self.tmp.name) / "dst"
         sh(["git", "clone", "-q", str(self.src), str(dst)], self.tmp.name)

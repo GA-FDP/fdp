@@ -126,6 +126,14 @@ def cmf_store(handle):
     return None
 
 
+def cmf_server(handle):
+    """The device's cmf_server locator, or None (no metadata for this device)."""
+    for loc in handle.schema.locators:
+        if getattr(loc, "kind", None) == "cmf_server":
+            return loc
+    return None
+
+
 def _read_token_file(path) -> "str | None":
     try:
         tok = Path(path).read_text().strip()

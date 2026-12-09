@@ -98,5 +98,40 @@ class TestOpenSession(unittest.TestCase):
                 S.open_session("mast")
 
 
+from types import SimpleNamespace as _NS
+
+from fdp import auth as _auth
+
+
+class TestCmfServerLocator(unittest.TestCase):
+    def _handle(self, *locs):
+        return _NS(schema=_NS(name="d3d", locators=list(locs)))
+
+    def test_returns_the_cmf_server_locator(self):
+        loc = _NS(kind="cmf_server", name="main", url="https://cmf.example.org",
+                  device_client_id=None)
+        h = self._handle(_NS(kind="cmf_store"), loc)
+        self.assertIs(_auth.cmf_server(h), loc)
+
+    def test_none_when_absent(self):
+        self.assertIsNone(_auth.cmf_server(self._handle(_NS(kind="cmf_store"))))
+
+    def test_open_session_fills_cmf_server(self):
+        store = _NS(kind="cmf_store", write_url="https://o.example.org/fdp-d3d",
+                    store_path="/cmf/store", users_path="/users")
+        server = _NS(kind="cmf_server", name="main", url="https://cmf.example.org",
+                     device_client_id=None)
+        with mock.patch.object(S, "resolve_for_capability",
+                               return_value=self._handle(store, server)):
+            self.assertIs(S.open_session("d3d").cmf_server, server)
+        with mock.patch.object(S, "resolve_for_capability",
+                               return_value=self._handle(store)):
+            self.assertIsNone(S.open_session("d3d").cmf_server)
+
+    def test_session_default_is_none(self):
+        from cmf_helpers import fake_session
+        self.assertIsNone(fake_session("http://127.0.0.1:1").cmf_server)
+
+
 if __name__ == "__main__":
     unittest.main()
