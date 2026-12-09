@@ -16,6 +16,19 @@ LOC = NS(kind="cmf_server", name="main", url="https://cmf.example.org",
          device_client_id=None)
 TOKEN = "SRV-TOKEN-0001"
 JWT = "eyJabc.eyJdef.ghi"
+STORE_TOKEN = "STORE-OPAQUE-0002"
+
+
+class _StoreTokens:
+    """FakeTokens whose store write token is opaque."""
+    def __init__(self, inner):
+        self.inner = inner
+
+    def read(self, interactive=None):
+        return self.inner.read(interactive)
+
+    def write(self, path, interactive=None):
+        return STORE_TOKEN
 
 
 class FakeSA:
@@ -288,19 +301,85 @@ class TestMetadata(unittest.TestCase):
         self._push()
         self.assertTrue(self._has(".fdp/pipelines"))
 
-    def test_in_pointer_no_warning(self):
+    def test_in_committed_pointer_no_warning(self):
+        self._api()
+        self._md5s(set())
+        self._commit_pointer(H)
+        self._push()
+        self.assertFalse(self._has(".fdp/pipelines"), self.out)
+
+    def test_pointer_only_in_worktree_still_warns(self):
+        # clones see HEAD's .fdp/pipelines, not the working tree's
         self._api()
         self._md5s(set())
         (self.repo / ".fdp").mkdir()
         (self.repo / ".fdp" / "pipelines").write_text(H + "\n")
         self._push()
-        self.assertFalse(self._has(".fdp/pipelines"), self.out)
+        self.assertTrue(self._has(".fdp/pipelines"), self.out)
 
-    def test_token_never_printed(self):
+    # ---- opaque tokens (not JWT-shaped) never reach the output ----
+
+    def _no_token(self):
+        self.assertTrue(self.out)
+        self.assertFalse(self._has(TOKEN), self.out)
+        self.assertFalse(self._has(STORE_TOKEN), self.out)
+
+    def _opaque_excs(self):
+        return [FakeSA.AuthRequired(f"401: token {TOKEN} rejected"),
+                FakeSA.AuthDenied(f"403: {TOKEN} may not"),
+                RuntimeError(f"server echoed Authorization: Bearer {TOKEN}")]
+
+    def test_push_errors_hide_the_opaque_token(self):
+        for exc in self._opaque_excs():
+            self.out.clear()
+            self._api(push={"hello": exc})
+            self._md5s(set())
+            self.assertFalse(self._push())
+            self._no_token()
+
+    def test_push_unexpected_status_hides_the_opaque_token(self):
+        self._api(push={"hello": f"weird {TOKEN}"})
+        self._md5s(set())
+        self.assertFalse(self._push())
+        self.assertTrue(self._has("unexpected status"))
+        self._no_token()
+
+    def test_need_login_hides_the_env_token(self):
         self._api()
         self._md5s(set())
-        self._push()
-        self.assertFalse(self._has(TOKEN))
+        self.mtoken.side_effect = M.cmfauth.NeedLogin(f"token {TOKEN} expired")
+        with mock.patch.dict("os.environ", {"CMF_SERVER_TOKEN": TOKEN}):
+            self.assertFalse(self._push())
+            self._no_token()
+            self.out.clear()
+            self._commit_pointer(H)
+            self.assertFalse(self._pull())
+            self._no_token()
+
+    def test_upload_error_hides_the_store_token(self):
+        self._api()
+        self._md5s({self.md5})
+        self.s = replace(self.s, tokens=_StoreTokens(self.s.tokens))
+        with mock.patch.object(M, "upload",
+                               side_effect=RuntimeError(f"PUT failed {STORE_TOKEN}")):
+            self.assertFalse(self._push())
+        self.assertTrue(self._has("hello", "held back", "PUT failed"), self.out)
+        self._no_token()
+
+    def test_pull_errors_hide_the_opaque_token(self):
+        self._commit_pointer(H)
+        for exc in self._opaque_excs():
+            self.out.clear()
+            self._api(pull={H: exc})
+            self.assertFalse(self._pull())
+            self._no_token()
+
+    def test_pull_unexpected_status_hides_the_opaque_token(self):
+        self._commit_pointer(H)
+        self._api(pull={H: f"weird {TOKEN}"})
+        self.assertFalse(self._pull())
+        self.assertTrue(self._has("unexpected status"))
+        self._no_token()
 
     # ---- pull ----
 

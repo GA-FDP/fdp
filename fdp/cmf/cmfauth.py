@@ -118,7 +118,7 @@ def _ask(prompt):
     return input(prompt).strip()
 
 
-def _how(url, client_id=None):
+def how_to_login(url, client_id=None):
     """fdp's advice for logging in to the cmf-server at url."""
     login = f"cmf server login --cmf-server-url {url}"
     if client_id:
@@ -160,12 +160,12 @@ def server_token(loc, config, *, say, interactive=None):
     except msg_failure as exc:         # an unreadable or malformed token file
         failed = _msg(exc)
     if failed:
-        raise NeedLogin(f"{failed}. {_how(url, cid)}")
+        raise NeedLogin(f"{failed}. {how_to_login(url, cid)}")
     if tok:
         return tok
     if not auth._auto_login_allowed(interactive):
         raise NeedLogin(f"the cmf-server at {url} needs a login and there is no "
-                        f"terminal to ask. {_how(url, cid)}")
+                        f"terminal to ask. {how_to_login(url, cid)}")
     user = None
     if cid:
         resp = _device(sa, url, config, cid, say, msg_failure)
@@ -187,7 +187,7 @@ def server_token(loc, config, *, say, interactive=None):
     except msg_failure as exc:         # a malformed access token in the answer
         failed = _msg(exc)
     if failed:
-        raise NeedLogin(f"{failed}. {_how(url, cid)}")
+        raise NeedLogin(f"{failed}. {how_to_login(url, cid)}")
     if user:
         try:
             _remember(url, user)
@@ -201,10 +201,10 @@ def _device(sa, url, config, cid, say, msg_failure):
     if not issuer:
         raise NeedLogin(f"the cmf-server at {url} does not report its identity "
                         f"provider's issuer, so a device login is not possible. "
-                        f"{_how(url)}")
+                        f"{how_to_login(url)}")
     if not _is_https(issuer):
         raise NeedLogin(f"the cmf-server's identity provider issuer is not https; "
-                        f"not logging in through it. {_how(url)}")
+                        f"not logging in through it. {how_to_login(url)}")
     if not _is_https(url):
         # The issuer decides where the browser goes; over plain http it could
         # have been altered on the way. Decided: warn, don't refuse.
@@ -220,4 +220,4 @@ def _device(sa, url, config, cid, say, msg_failure):
         return sa.device_login(issuer, cid, prompt)
     except msg_failure as exc:         # code expired, grant error, http endpoint
         failed = _msg(exc)
-    raise NeedLogin(f"{failed}. {_how(url, cid)}")
+    raise NeedLogin(f"{failed}. {how_to_login(url, cid)}")

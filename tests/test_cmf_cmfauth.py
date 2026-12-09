@@ -311,5 +311,18 @@ class TestSecureForPassword(unittest.TestCase):
             self.assertFalse(cmfauth._secure_for_password("http://localhost:8080"))
 
 
+
+class TestHowToLogin(unittest.TestCase):
+    def test_names_the_login_command_and_the_token_file(self):
+        how = cmfauth.how_to_login("https://cmf.example.org")
+        self.assertIn("cmf server login --cmf-server-url https://cmf.example.org", how)
+        self.assertNotIn("--client-id", how)
+        self.assertIn("CMF_SERVER_TOKEN_FILE", how)
+
+    def test_adds_the_public_client(self):
+        how = cmfauth.how_to_login("https://cmf.example.org", "fdp-cli")
+        self.assertIn("--client-id fdp-cli", how)
+
+
 if __name__ == "__main__":
     unittest.main()
