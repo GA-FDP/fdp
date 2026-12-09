@@ -1,8 +1,11 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest import mock
 
 from fdp.cmf import CmfError
+from fdp.cmf import pointer
 from fdp.cmf import worktree as W
 from cmf_helpers import READ, fake_session, make_repo, needs_tools, sh
 
@@ -416,10 +419,6 @@ class TestCommit(unittest.TestCase):
             self.commit()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 @needs_tools
 class TestRm(unittest.TestCase):
     def setUp(self):
@@ -549,3 +548,45 @@ class TestRm(unittest.TestCase):
         W.commit(self.r, "drop a", say=quiet)
         self.assertIn("D\ta.txt.dvc",
                       sh(["git", "show", "--name-status", "--format=", "HEAD"], self.r).splitlines())
+
+
+PIPELINE = "hello-0123456789ab"
+
+
+@needs_tools
+class TestCommitPointer(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.repo = make_repo(Path(self.td.name) / "r", files={"a.txt": "a\n"})
+        (self.repo / ".gitignore").write_text("/mlmd\n")
+        sh(["git", "add", ".gitignore"], self.repo)
+        for p in (mock.patch.object(pointer.cmfapi, "available", return_value=True),
+                  mock.patch.object(pointer.cmfapi, "ensure_identities",
+                                    return_value=[NS(label="hello", server_name=PIPELINE,
+                                                     uuid="0" * 32)])):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_commit_includes_pointer(self):
+        (self.repo / "mlmd").write_bytes(b"")
+        W.commit(self.repo, "m", say=quiet)
+        self.assertEqual(sh(["git", "show", "HEAD:.fdp/pipelines"], self.repo), PIPELINE + "\n")
+
+    def test_commit_with_paths_includes_pointer(self):
+        (self.repo / "mlmd").write_bytes(b"")
+        (self.repo / "code.py").write_text("x = 1\n")
+        sh(["git", "add", "code.py"], self.repo)
+        W.commit(self.repo, "m", paths=["code.py"], say=quiet)
+        files = sh(["git", "show", "--name-only", "--format=", "HEAD"], self.repo).split()
+        self.assertEqual(sorted(files), [".fdp/pipelines", "code.py"])
+
+    def test_no_mlmd_no_pointer(self):
+        (self.repo / "code.py").write_text("x = 1\n")
+        sh(["git", "add", "code.py"], self.repo)
+        W.commit(self.repo, "m", say=quiet)
+        self.assertNotIn(".fdp/pipelines", sh(["git", "ls-files"], self.repo).split())
+
+
+if __name__ == "__main__":
+    unittest.main()

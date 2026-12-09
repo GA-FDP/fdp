@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-from . import CmfError
+from . import CmfError, pointer
 from .classify import SNIFF, classify, classify_content, human, large_file_bytes
 from .remote import ensure_read_remote
 from .repo import (SHARE_KEY, VERSION_KEY, _is_tracking_file, _porcelain, config_get,
@@ -406,6 +406,12 @@ def commit(cwd, message, *, all_=False, paths=(), allow_in_git=False, say=print)
     if changed:
         run(["dvc", "commit", "-f", "-q", *changed], repo)
         say("data: re-recorded " + ", ".join(changed))
+    # the repo's pipelines, so that pull and clone know what metadata to fetch
+    if pointer.refresh(repo, say) or (repo / pointer.PATH).is_file():
+        if run(["git", "status", "--porcelain", "--", pointer.PATH], repo).stdout.strip():
+            run(["git", "add", "--", pointer.PATH], repo)
+            if pathspec:
+                pathspec.append(pointer.PATH)
     tracking = sorted({p for xy, p, _ in _porcelain(repo)
                        if _is_tracking_file(p) and (xy[1] != " " or xy == "??")})
     if pathspec:
