@@ -35,6 +35,22 @@ class TestInit(unittest.TestCase):
         self.assertTrue(self.remote_cmd(d).endswith(" token"))
         self.assertIn(".dvc/config", sh(["git", "status", "--porcelain"], d))   # staged, not committed
 
+    def test_fresh_init_ignores_mlmd(self):
+        d = self.t / "m"
+        d.mkdir()
+        W.init(d, SESSION, say=quiet)
+        self.assertEqual((d / ".gitignore").read_text(), "/mlmd\n")
+        W.init(d, SESSION, say=quiet)
+        self.assertEqual((d / ".gitignore").read_text(), "/mlmd\n")
+        sh(["git", "config", "user.email", "t@example.org"], d)
+        sh(["git", "config", "user.name", "T"], d)
+        sh(["git", "commit", "-q", "-m", "init"], d)
+        (d / "mlmd").write_bytes(b"\0" * 2_000_000)       # binary: would look like data
+        st = W.status(d)
+        self.assertEqual(st.probably_data, [])
+        self.assertNotIn("mlmd", st.code_untracked)
+        self.assertNotIn("fdp add mlmd", W.render(st))
+
     def test_git_repo_without_dvc(self):
         d = self.t / "g"
         d.mkdir()
@@ -264,7 +280,9 @@ class TestStatus(unittest.TestCase):
         d.mkdir()
         W.init(d, SESSION, say=quiet)
         st = W.status(d)
-        self.assertEqual((st.code_staged, st.code_modified, st.code_untracked), ([], [], []))
+        # the only code is the .gitignore init writes (/mlmd), staged like dvc's files
+        self.assertEqual((st.code_staged, st.code_modified, st.code_untracked),
+                         ([".gitignore"], [], []))
 
     def test_short(self):
         (self.r / "a.txt").write_text("changed\n")
@@ -561,6 +579,7 @@ class TestCommitPointer(unittest.TestCase):
         self.repo = make_repo(Path(self.td.name) / "r", files={"a.txt": "a\n"})
         (self.repo / ".gitignore").write_text("/mlmd\n")
         sh(["git", "add", ".gitignore"], self.repo)
+        sh(["git", "commit", "-q", "-m", "ignore mlmd"], self.repo)
         for p in (mock.patch.object(pointer.cmfapi, "available", return_value=True),
                   mock.patch.object(pointer.cmfapi, "ensure_identities",
                                     return_value=[NS(label="hello", server_name=PIPELINE,
@@ -595,6 +614,35 @@ class TestCommitPointer(unittest.TestCase):
         self.assertEqual(sorted(files), [".fdp/pipelines", "mlmd.dvc"])
         self.assertNotEqual(sh(["git", "show", "HEAD:mlmd.dvc"], repo), before)
         self.assertEqual(sh(["dvc", "status", "-q"], repo).strip(), "")
+
+    def test_old_repo_commit_ignores_and_commits_gitignore(self):
+        repo = make_repo(Path(self.td.name) / "o", files={"a.txt": "a\n"})
+        (repo / "mlmd").write_bytes(b"\0" * 2_000_000)
+        self.assertEqual([p for p, _ in W.status(repo).probably_data], ["mlmd"])
+        W.commit(repo, "m", say=quiet)
+        files = sh(["git", "show", "--name-only", "--format=", "HEAD"], repo).split()
+        self.assertEqual(sorted(files), [".fdp/pipelines", ".gitignore"])
+        self.assertEqual(sh(["git", "show", "HEAD:.gitignore"], repo).split("\n").count("/mlmd"), 1)
+        self.assertEqual(W.status(repo).probably_data, [])
+        self.assertEqual(sh(["git", "status", "--porcelain"], repo), "")
+
+    def test_old_repo_commit_with_paths_includes_gitignore(self):
+        repo = make_repo(Path(self.td.name) / "p", files={"a.txt": "a\n"})
+        (repo / "mlmd").write_bytes(b"")
+        (repo / "code.py").write_text("x = 1\n")
+        sh(["git", "add", "code.py"], repo)
+        W.commit(repo, "m", paths=["code.py"], say=quiet)
+        files = sh(["git", "show", "--name-only", "--format=", "HEAD"], repo).split()
+        self.assertEqual(sorted(files), [".fdp/pipelines", ".gitignore", "code.py"])
+
+    def test_staged_mlmd_is_refused_with_cmf_advice(self):
+        repo = make_repo(Path(self.td.name) / "s", files={"a.txt": "a\n"})
+        (repo / "mlmd").write_bytes(b"\0" * 2_000_000)
+        sh(["git", "add", "mlmd"], repo)
+        with self.assertRaises(CmfError) as cm:
+            W.commit(repo, "m", say=quiet)
+        self.assertIn("git rm --cached mlmd", str(cm.exception))
+        self.assertNotIn("fdp add mlmd", str(cm.exception))
 
     def test_no_mlmd_no_pointer(self):
         (self.repo / "code.py").write_text("x = 1\n")

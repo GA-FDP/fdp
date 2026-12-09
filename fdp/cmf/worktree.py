@@ -21,8 +21,9 @@ from .session import hide_tokens
 
 
 def init(cwd, session, say=print) -> Path:
-    """git init and dvc init where missing, and the `fdp` read remote.
-    Commits nothing: dvc init's files are left staged."""
+    """git init and dvc init where missing, the `fdp` read remote, and
+    /mlmd in .gitignore (cmflib's local state). Commits nothing: dvc init's
+    files, and a .gitignore init creates, are left staged."""
     cwd = Path(cwd)
     r = run(["git", "rev-parse", "--show-toplevel"], cwd, check=False)
     if r.returncode:
@@ -35,6 +36,9 @@ def init(cwd, session, say=print) -> Path:
         run(["dvc", "init", "-q"], top)
         say("data tracking: set up (.dvc/)")
     ensure_read_remote(top, session)
+    new = not (top / ".gitignore").exists()
+    if pointer.ignore_mlmd(top) and new:
+        run(["git", "add", "--", ".gitignore"], top)
     say("Next: `fdp add <data>`, `git add <code>`, then `fdp commit -m <message>`.")
     return top
 
@@ -362,6 +366,18 @@ def _owning_dvc_file(repo, rel):
     return None, None
 
 
+def _mlmd_ignore_uncommitted(repo) -> bool:
+    """The working .gitignore ignores mlmd and HEAD's does not (pointer.refresh
+    or fdp init just added it)."""
+    ignores = lambda text: any(l.rstrip("\r") in pointer._IGNORED  # noqa: E731
+                               for l in text.split("\n"))
+    p = repo / ".gitignore"
+    if not p.is_file() or not ignores(p.read_bytes().decode("utf-8", "surrogateescape")):
+        return False
+    head = run(["git", "show", "HEAD:.gitignore"], repo, check=False)
+    return head.returncode != 0 or not ignores(head.stdout)
+
+
 def commit(cwd, message, *, all_=False, paths=(), allow_in_git=False, say=print) -> None:
     """git commit, plus your data: changed tracked data is re-recorded and
     staged first. Never -a unless asked."""
@@ -369,7 +385,10 @@ def commit(cwd, message, *, all_=False, paths=(), allow_in_git=False, say=print)
     large = large_file_bytes(repo)
     # The repo's pipelines, so that pull and clone know what metadata to
     # fetch. First: giving a pipeline an identity writes to mlmd, which the
-    # data step below then re-records if mlmd is tracked.
+    # data step below then re-records if mlmd is tracked. It stays before the
+    # offender and JWT checks because they need `changed`, which must be read
+    # after it; a refused commit leaves only idempotent .fdp/pipelines and
+    # .gitignore edits behind.
     pointer.refresh(repo, say)
     # dvc lists a changed directory output as "dir/"
     changed = sorted(c.rstrip("/") for c in _data_status(repo).get("modified") or [])
@@ -400,6 +419,10 @@ def commit(cwd, message, *, all_=False, paths=(), allow_in_git=False, say=print)
             offenders.append(f"{name} ({v.reason})")
     if offenders and not allow_in_git:
         first = offenders[0].split(" (")[0]
+        if first == pointer.IGNORE.lstrip("/"):
+            raise CmfError(f"{first} is staged for git, but it is CMF's local state: "
+                           "it belongs in neither git nor the store. Run "
+                           f"`git rm --cached {first}` and commit again.")
         raise CmfError(", ".join(offenders) + " would go into git history, and into every "
                        "share of this repo, permanently. Track it as data with "
                        f"`fdp add {first}`, or put it in git anyway with --allow-in-git.")
@@ -410,11 +433,14 @@ def commit(cwd, message, *, all_=False, paths=(), allow_in_git=False, say=print)
     if changed:
         run(["dvc", "commit", "-f", "-q", *changed], repo)
         say("data: re-recorded " + ", ".join(changed))
-    if (repo / pointer.PATH).is_file():
-        if run(["git", "status", "--porcelain", "--", pointer.PATH], repo).stdout.strip():
-            run(["git", "add", "--", pointer.PATH], repo)
+    for path in (pointer.PATH, ".gitignore"):
+        if path == ".gitignore" and not _mlmd_ignore_uncommitted(repo):
+            continue
+        if (repo / path).is_file() and run(
+                ["git", "status", "--porcelain", "--", path], repo).stdout.strip():
+            run(["git", "add", "--", path], repo)
             if pathspec:
-                pathspec.append(pointer.PATH)
+                pathspec.append(path)
     tracking = sorted({p for xy, p, _ in _porcelain(repo)
                        if _is_tracking_file(p) and (xy[1] != " " or xy == "??")})
     if pathspec:

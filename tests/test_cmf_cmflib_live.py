@@ -141,14 +141,19 @@ class TestRealCmflib(unittest.TestCase):
         self.assertEqual(mlmdread.artifact_md5s(self.repo / "mlmd", "other"), set())
 
     def test_commit_push_clone_round_trip(self):
-        sh(["git", "add", "-A", "--", ".", ":!mlmd"], self.repo)   # mlmd is local state
+        sh(["git", "add", "-A"], self.repo)       # fdp init's .gitignore keeps mlmd out
+        self.assertNotIn("mlmd", sh(["git", "diff", "--cached", "--name-only"],
+                                    self.repo).split())
         with redirect_stdout(io.StringIO()):
             worktree.commit(self.repo, "first", say=lambda m: None)
         names = pointer.read_committed(self.repo)[0]
         self.assertEqual(len(names), 1)
         self.assertTrue(names[0].startswith("hello-"))
         out = []
-        self.assertTrue(metadata.push_all(self.repo, self.s, say=out.append), out)
+        printed = io.StringIO()      # what cmflib and fdp print, besides say()
+        with redirect_stdout(printed), redirect_stderr(printed):
+            pushed = metadata.push_all(self.repo, self.s, say=out.append)
+        self.assertTrue(pushed, out)
         self.assertIn(names[0], self.srv.pipelines)
         self.assertIn("2 object(s)", "\n".join(out))      # data + python env
         self.assertNotIn('"hello"', self.srv.pipelines[names[0]].replace(
@@ -159,12 +164,16 @@ class TestRealCmflib(unittest.TestCase):
         # as fdp clone and fdp pull do before metadata: cmflib's pull needs a
         # non-empty DVC config in the repo, which config.local gives it
         ensure_read_remote(clone, self.s)
-        self.assertTrue(metadata.pull_all(clone, self.s, say=out.append), out)
+        with redirect_stdout(printed), redirect_stderr(printed):
+            pulled = metadata.pull_all(clone, self.s, say=out.append)
+        self.assertTrue(pulled, out)
         ids = cmfapi.list_identities(clone / "mlmd")
         self.assertEqual([i.label for i in ids], ["hello"])
         joined = "\n".join(out)
         self.assertNotIn(self.srv.token, joined)
+        self.assertNotIn(self.srv.token, printed.getvalue())
         self.assertEqual(no_token_in_tree(self.repo), [])
+        self.assertIn("/mlmd", (self.repo / ".gitignore").read_text().split("\n"))
         self.assertTrue(all(h in (None, f"Bearer {self.srv.token}")
                             for h in self.srv.auth_seen))
         self.assertEqual(sh(["git", "symbolic-ref", "--short", "HEAD"], self.repo).strip(),

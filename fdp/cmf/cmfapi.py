@@ -70,7 +70,9 @@ def ensure_identities(mlmd) -> list:
 
 
 def list_identities(mlmd) -> list:
-    """The identities mlmd's pipelines already have, sorted by server name."""
+    """The identities mlmd's pipelines already have, sorted by server name.
+    fdp itself calls only ensure_identities; tests/test_cmf_cmflib_live.py
+    uses this to check a clone's pulled pipelines."""
     from cmflib import pipeline_identity
     return pipeline_identity.list_identities(str(mlmd))
 

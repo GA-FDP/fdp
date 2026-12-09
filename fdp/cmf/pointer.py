@@ -17,6 +17,8 @@ from .session import hide_tokens
 PATH = ".fdp/pipelines"
 NO_CMFLIB = "cmflib with metadata push/pull (ga-fdp cmflib 0.2.0 or later) not found"
 MAX_NAME = 256
+IGNORE = "/" + cmfapi.MLMD          # mlmd is local state: never in git, never data
+_IGNORED = {IGNORE, cmfapi.MLMD}     # spellings that already ignore it at the root
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -53,13 +55,31 @@ def read_committed(repo):
     return _parse(r.stdout)
 
 
+def ignore_mlmd(repo) -> bool:
+    """Append /mlmd to the repo's root .gitignore unless a line already
+    ignores it. Keeps the existing content; adds the missing final newline
+    first. True if the file changed."""
+    p = Path(repo) / ".gitignore"
+    # bytes, not read_text: universal newlines would turn CRLF into LF
+    text = p.read_bytes().decode("utf-8", "surrogateescape") if p.is_file() else ""
+    if any(line.rstrip("\r") in _IGNORED for line in text.split("\n")):
+        return False
+    eol = "\r\n" if "\n" in text and text.split("\n")[0].endswith("\r") else "\n"
+    if text and not text.endswith("\n"):
+        text += eol
+    p.write_bytes((text + IGNORE + eol).encode("utf-8", "surrogateescape"))
+    return True
+
+
 def refresh(repo, say) -> bool:
     """Give mlmd's pipelines identities and add their names. True if the
-    file changed. No mlmd: nothing to do."""
+    file changed. No mlmd: nothing to do. With an mlmd, also make sure the
+    repo's .gitignore ignores it (repos made before fdp init did that)."""
     repo = Path(repo)
     mlmd = repo / cmfapi.MLMD
     if not mlmd.exists():
         return False
+    ignore_mlmd(repo)
     if not cmfapi.available():
         say(f"note: {cmfapi.MLMD} found but {NO_CMFLIB}; {PATH} not updated")
         return False

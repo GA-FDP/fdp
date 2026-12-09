@@ -52,6 +52,49 @@ class TestPointer(unittest.TestCase):
             pointer.refresh(self.repo, self.say.append)
             self.assertFalse(pointer.refresh(self.repo, self.say.append))
 
+    def gitignore(self):
+        return (self.repo / ".gitignore").read_text()
+
+    def test_ignore_mlmd_creates_gitignore(self):
+        (self.repo / ".gitignore").unlink(missing_ok=True)
+        self.assertTrue(pointer.ignore_mlmd(self.repo))
+        self.assertEqual(self.gitignore(), "/mlmd\n")
+        self.assertFalse(pointer.ignore_mlmd(self.repo))
+        self.assertEqual(self.gitignore(), "/mlmd\n")
+
+    def test_ignore_mlmd_keeps_content_and_fixes_missing_newline(self):
+        (self.repo / ".gitignore").write_text("/a.txt\n*.tmp")
+        self.assertTrue(pointer.ignore_mlmd(self.repo))
+        self.assertEqual(self.gitignore(), "/a.txt\n*.tmp\n/mlmd\n")
+
+    def test_ignore_mlmd_keeps_crlf(self):
+        (self.repo / ".gitignore").write_bytes(b"/a.txt\r\n")
+        self.assertTrue(pointer.ignore_mlmd(self.repo))
+        self.assertEqual((self.repo / ".gitignore").read_bytes(), b"/a.txt\r\n/mlmd\r\n")
+
+    def test_ignore_mlmd_accepts_existing_spellings(self):
+        for text in ("mlmd\n", "/mlmd\n", "x\r\n/mlmd\r\n", "/mlmd"):
+            (self.repo / ".gitignore").write_bytes(text.encode())
+            self.assertFalse(pointer.ignore_mlmd(self.repo), text)
+            self.assertEqual((self.repo / ".gitignore").read_bytes(), text.encode())
+
+    def test_refresh_on_old_repo_ignores_mlmd_once(self):
+        before = self.gitignore()
+        self.assertNotIn("/mlmd", before.split("\n"))
+        (self.repo / "mlmd").write_bytes(b"")
+        with self._avail(), self._ids(H):
+            pointer.refresh(self.repo, self.say.append)
+            pointer.refresh(self.repo, self.say.append)
+        self.assertEqual(self.gitignore(), before + "/mlmd\n")
+        self.assertNotIn("mlmd", sh(["git", "status", "--porcelain", "--untracked-files=all"],
+                                    self.repo).replace(".gitignore", ""))
+
+    def test_refresh_without_cmflib_still_ignores_mlmd(self):
+        (self.repo / "mlmd").write_bytes(b"")
+        with self._avail(False):
+            pointer.refresh(self.repo, self.say.append)
+        self.assertIn("/mlmd", self.gitignore().split("\n"))
+
     def test_without_cmflib_says_so(self):
         (self.repo / "mlmd").write_bytes(b"")
         with self._avail(False):
