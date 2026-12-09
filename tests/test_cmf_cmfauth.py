@@ -215,5 +215,101 @@ class TestServerToken(unittest.TestCase):
         self.assertEqual(sa.saved, [])
 
 
+    def test_users_file_corrupt_reads_as_empty(self):
+        d = Path(self.td.name) / ".fdp"
+        d.mkdir()
+        for junk in ("{not json", "[1, 2]", '{"https://h": 7}'):
+            (d / "cmf-server-users.json").write_text(junk)
+            self.asked.clear()
+            sa = FakeSA()
+            self.assertEqual(self._get(sa, loc("https://h")), TOK)
+            self.assertEqual(len(self.asked), 1)   # asked again: nothing usable remembered
+        self.assertEqual(json.loads((d / "cmf-server-users.json").read_text()),
+                         {"https://h": "alice"})
+
+    def test_users_file_atomic_and_private_dir(self):
+        self._get(FakeSA(), loc("https://h"))
+        d = Path(self.td.name) / ".fdp"
+        self.assertEqual(stat.S_IMODE(d.stat().st_mode), 0o700)
+        self.assertEqual(sorted(p.name for p in d.iterdir()), ["cmf-server-users.json"])
+
+    def test_remember_failure_keeps_the_login(self):
+        sa = FakeSA()
+        with mock.patch.object(cmfauth.tempfile, "mkstemp", side_effect=OSError("disk full")):
+            self.assertEqual(self._get(sa, loc("https://h")), TOK)
+        self.assertEqual(sa.saved[0][0], "https://h")
+        self.assertFalse((Path(self.td.name) / ".fdp" / "cmf-server-users.json").exists())
+
+    def test_token_cached_before_username_remembered(self):
+        order = []
+        sa = FakeSA()
+        real_save = sa.save_cached
+        sa.save_cached = lambda u, r: (order.append("save"), real_save(u, r))
+        real_remember = cmfauth._remember
+        with mock.patch.object(cmfauth, "_remember",
+                               side_effect=lambda u, n: (order.append("remember"),
+                                                         real_remember(u, n))):
+            self._get(sa, loc("https://h"))
+        self.assertEqual(order, ["save", "remember"])
+
+    def _need_login(self, sa, l, cfg=REQ):
+        with self.assertRaises(cmfauth.NeedLogin) as cm:
+            self._get(sa, l, cfg=cfg)
+        e = cm.exception
+        self.assertIsNone(e.__context__)
+        self.assertIsNone(e.__cause__)
+        self.assertNotIn(JWT, str(e))
+        return e
+
+    def test_need_login_keeps_no_exception_chain(self):
+        bad = FakeSA.MsgFailure(f"ERROR: bad {JWT}")
+        self._need_login(FakeSA(env_error=bad), loc("https://h"))           # token file
+        self._need_login(FakeSA(device_error=bad), loc("https://h", "c"))   # device login
+        sa = FakeSA()
+        sa.save_cached = mock.Mock(side_effect=bad)                         # cache
+        self._need_login(sa, loc("https://h"))
+
+    def test_issuer_https_is_parsed(self):
+        for issuer in ("https://", "https:///realms/r", "httpsx://kc/r", "http://kc/r"):
+            sa = FakeSA()
+            self._need_login(sa, loc("https://h", "c"), cfg=dict(REQ, issuer=issuer))
+            self.assertFalse(any(c[0] == "device" for c in sa.calls), issuer)
+        self.assertEqual(self._get(FakeSA(), loc("https://h", "c"),
+                                   cfg=dict(REQ, issuer="HTTPS://KC.example.org/r")), TOK)
+
+    def test_https_server_without_host_warns_as_plain(self):
+        # "https://" alone is not an https server: the issuer warning is shown.
+        self._get(FakeSA(), loc("https://h", "c"))
+        self.assertFalse(any("plain http" in m for m in self.say))
+        self._get(FakeSA(), loc("https:///x", "c"))
+        self.assertTrue(any("plain http" in m for m in self.say))
+
+
+class TestSecureForPassword(unittest.TestCase):
+    ALLOW = ("https://h", "HTTPS://cmf.example.org:8443/x",
+             "http://localhost:8080", "http://localhost.", "HTTP://LOCALHOST",
+             "http://127.0.0.1:8080", "http://127.1.2.3", "http://[::1]:8080",
+             "http://[::1]:80")
+    REFUSE = ("http://evil.org\\@localhost", "http://[::1]@evil.org",
+              "http://localhost@evil.org", "http://u:p@localhost",
+              "http://localhost.evil.org", "http://127.0.0.1.evil.org",
+              "http://awesome.example.org:8089", "http://local host",
+              "http://localhost\t", "http://localhost\n.evil.org",
+              "https://u@h", "https:///x", "https://", "ftp://localhost",
+              "http://[::1", "localhost:8080", "")
+
+    def test_allowed(self):
+        for url in self.ALLOW:
+            self.assertTrue(cmfauth._secure_for_password(url), url)
+
+    def test_refused(self):
+        for url in self.REFUSE:
+            self.assertFalse(cmfauth._secure_for_password(url), url)
+
+    def test_refused_without_urllib3(self):
+        with mock.patch.dict("sys.modules", {"urllib3": None, "urllib3.util": None}):
+            self.assertFalse(cmfauth._secure_for_password("http://localhost:8080"))
+
+
 if __name__ == "__main__":
     unittest.main()
