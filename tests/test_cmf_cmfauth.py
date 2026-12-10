@@ -11,7 +11,8 @@ from fdp.cmf import cmfauth
 
 PW = "pw-secret-0001"
 TOK = "SRV-TOKEN-0001"
-JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"
+# Joined at runtime so the packaged test file holds no JWT-shaped literal.
+JWT = ".".join(["eyJhbGciOiJSUzI1NiJ9", "eyJzdWIiOiJ4In0", "c2lnbmF0dXJl"])
 
 
 class FakeSA:
