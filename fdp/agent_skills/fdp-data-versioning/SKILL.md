@@ -104,6 +104,7 @@ with the data. `fdp commit` and `fdp push` need an `mlmd` at the repo root
 | `JWT-shaped strings (tokens?) in F` | A token is in F. Remove it, tell the user, commit again. Never work around it. |
 | `X is neither in git nor data` | `git add` or `fdp add` it first. |
 | `… run fdp init first` | `fdp init`. |
+| `D is inside the git repository R, which fdp does not track yet` | Ask the user: `git init` in D for a repository of its own, or `fdp init` in R. |
 | `fdp -h` prints Graphviz usage | Graphviz's `fdp`, not FDP's: the FDP environment is not active. |
 
 ## Removing data

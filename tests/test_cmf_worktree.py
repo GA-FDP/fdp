@@ -67,6 +67,22 @@ class TestInit(unittest.TestCase):
         self.assertEqual(sh(["git", "status", "--porcelain"], r), before)
         self.assertFalse((r / "sub" / ".dvc").exists())
 
+    def test_refuses_inside_a_plain_git_repo(self):
+        outer = self.t / "outer"
+        (outer / "proj").mkdir(parents=True)
+        sh(["git", "init", "-q"], outer)
+        with self.assertRaises(CmfError) as cm:
+            W.init(outer / "proj", SESSION, say=quiet)
+        msg = str(cm.exception)
+        self.assertIn(str(outer.resolve()), msg)
+        self.assertIn("git init", msg)
+        self.assertFalse((outer / ".dvc").exists())
+        self.assertFalse((outer / ".gitignore").exists())
+        self.assertEqual(sh(["git", "status", "--porcelain"], outer), "")
+        sh(["git", "init", "-q"], outer / "proj")       # the workaround the message names
+        self.assertEqual(W.init(outer / "proj", SESSION, say=quiet), (outer / "proj").resolve())
+        self.assertFalse((outer / ".dvc").exists())
+
 
 @needs_tools
 class TestAdd(unittest.TestCase):

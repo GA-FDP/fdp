@@ -32,6 +32,12 @@ def init(cwd, session, say=print) -> Path:
         say(f"git: initialised {top}")
     else:
         top = Path(r.stdout.strip()).resolve()
+        if top != cwd.resolve() and not (top / ".dvc").is_dir():
+            raise CmfError(
+                f"{cwd.resolve()} is inside the git repository {top}, which fdp "
+                f"does not track yet. To give this folder a repository of its own, "
+                f"run `git init` here, then `fdp init`. To use {top}, run "
+                f"`fdp init` there.")
     if not (top / ".dvc").is_dir():
         run(["dvc", "init", "-q"], top)
         say("data tracking: set up (.dvc/)")
