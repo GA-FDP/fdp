@@ -24,7 +24,8 @@ import unittest
 import warnings
 from unittest import mock
 
-from test_capabilities import CatalogFixture, _D3D_YAML, _DEVB_YAML, make_ep
+from test_capabilities import (CatalogFixture, _D3D_YAML, _DEVB_YAML,
+                               _MAST_YAML, make_ep)
 
 _D3D_TREE = "pelican://test/fdp-d3d/mds/~t"
 
@@ -36,14 +37,15 @@ def _tree_path(handle_name):
 
 
 class _Base(CatalogFixture):
-    YAMLS = (("d3d", _D3D_YAML), ("devb", _DEVB_YAML))
+    YAMLS = (("d3d", _D3D_YAML), ("devb", _DEVB_YAML), ("mast", _MAST_YAML))
 
     def setUp(self):
         super().setUp()
         env = mock.patch.dict(os.environ, {"FDP_NO_AUTO_LOGIN": "1"})
         env.start()
         self.addCleanup(env.stop)
-        for key in ("default_tree_path", "FDP_STORE_ROOT", "FDP_TEST_LEAK"):
+        for key in ("default_tree_path", "FDP_STORE_ROOT", "FDP_TEST_LEAK",
+                    "BEARER_TOKEN", "OMP_NUM_THREADS"):
             os.environ.pop(key, None)
         w = warnings.catch_warnings()
         w.__enter__()
@@ -92,6 +94,48 @@ class TestDiscoveryLeavesEnvironmentAlone(_Base):
 
 
 class TestSelectedDeviceReplacesAnotherDevicesValues(_Base):
+
+    def _jwt(self):
+        import base64, json, time
+        enc = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+        payload = json.dumps({"exp": int(time.time()) + 86400,
+                              "n": os.urandom(4).hex()}).encode()
+        return f"{enc(b'{}')}.{enc(payload)}.sig"
+
+    def _cache_token(self, device):
+        token = self._jwt()
+        cache = self._home / ".fdp" / "cache"
+        cache.mkdir(exist_ok=True)
+        (cache / f"{device}.token").write_text(token)
+        return token
+
+    def test_inherited_token_of_another_device_is_replaced(self):
+        d3d_token = self._cache_token("d3d")
+        devb_token = self._cache_token("devb")
+        os.environ["BEARER_TOKEN"] = d3d_token
+        self.setup("devb")
+        self.assertEqual(os.environ["BEARER_TOKEN"], devb_token)
+
+    def test_users_own_token_still_wins(self):
+        self._cache_token("d3d")
+        self._cache_token("devb")
+        mine = self._jwt()
+        os.environ["BEARER_TOKEN"] = mine
+        self.setup("devb")
+        self.assertEqual(os.environ["BEARER_TOKEN"], mine)
+
+    def test_key_only_another_device_sets_is_removed(self):
+        os.environ["FDP_STORE_ROOT"] = "pelican://test/fdp-d3d"
+        self.setup("mast")
+        self.assertNotIn("FDP_STORE_ROOT", os.environ)
+
+    def test_key_both_devices_set_alike_is_kept(self):
+        from fdp.devices import active_handles
+        from fdp.environment import build_device_config
+        shared = build_device_config(active_handles("d3d")[0])["OMP_NUM_THREADS"]
+        os.environ["OMP_NUM_THREADS"] = shared
+        self.setup("devb")
+        self.assertEqual(os.environ["OMP_NUM_THREADS"], shared)
 
     def test_inherited_value_from_another_device_is_replaced(self):
         os.environ["default_tree_path"] = _tree_path("d3d")
