@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 from test_capabilities import CatalogFixture, _D3D_YAML, _MAST_YAML
+from test_config_file import _default
 
 
 class TestDeviceCommand(CatalogFixture):
@@ -33,17 +34,15 @@ class TestDeviceCommand(CatalogFixture):
         self.assertIn("name: d3d", text)
 
     def test_use_writes_config_and_takes_effect(self):
-        from fdp.config import read_default_device
         from fdp.devices import explicit_device_name
         self._run(["device", "use", "mast"])
-        self.assertEqual(read_default_device(), "mast")
+        self.assertEqual(_default(), "mast")
         self.assertEqual(explicit_device_name(), "mast")
 
     def test_use_clear_removes_the_setting(self):
-        from fdp.config import read_default_device
         self._run(["device", "use", "mast"])
         self._run(["device", "use", "--clear"])
-        self.assertIsNone(read_default_device())
+        self.assertIsNone(_default())
 
     def test_use_rejects_unknown_device(self):
         from fdp import cli

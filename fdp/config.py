@@ -21,24 +21,6 @@ def config_path() -> Path:
     return Path.home() / ".fdp" / "config.toml"
 
 
-def read_default_device() -> "str | None":
-    """``[device].default``, or None if the file, section, or key is absent,
-    not a non-empty string, or the file is unreadable/malformed."""
-    path = config_path()
-    if not path.is_file():
-        return None
-    try:
-        with open(path, "rb") as fh:
-            data = tomllib.load(fh)
-    except (OSError, tomllib.TOMLDecodeError):
-        return None
-    device = data.get("device", {})
-    if not isinstance(device, dict):
-        return None
-    value = device.get("default")
-    return value if isinstance(value, str) and value else None
-
-
 _DEVICE_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 _DEVICE_HEADER = re.compile(
     r"""^\s*\[\s*(?:device|"device"|'device')\s*\]\s*(?:\#.*)?$"""
@@ -63,8 +45,7 @@ def set_default_device(name: "str | None") -> None:
     Raises ``ValueError`` if *name* is not a bare identifier-like string
     (letters, digits, ``_``, ``-``, ``.``), or if the existing file is not
     valid TOML — a pre-existing problem, not one this edit caused, so it's
-    reported as a user error rather than swallowed like `read_default_device`
-    does. Raises ``RuntimeError`` instead of writing if *this edit* would
+    reported as a user error. Raises ``RuntimeError`` instead of writing if *this edit* would
     itself produce invalid TOML — a bug in this module's line-editing logic
     (e.g. an unrecognized ``[device]`` header spelling, or a ``device`` key
     written in a form, like an inline table, this simple line-editor can't
