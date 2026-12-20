@@ -67,8 +67,9 @@ default_tree_path = "pelican://..."
 
 Every table is optional. Values are strings: TOML integers become their decimal text,
 booleans become `true` or `false`, and anything else is an error naming the
-file and key. The
-existing `[device]` and `[llm]` tables of `~/.fdp/config.toml` are unchanged.
+file and key. A valid name is a shell variable name,
+`[A-Za-z_][A-Za-z0-9_]*`, so `fdp env` output always evaluates; any other key
+is an error naming the file and table. The existing `[device]` and `[llm]` tables of `~/.fdp/config.toml` are unchanged.
 
 ### Per-variable merge
 
@@ -249,6 +250,7 @@ filling them lazily would put fdp back on the read path.
   installed: d3d, mast`.
 - Unknown `[devices.x]` or `FDP_DEV_X_*`: ignored.
 - A non-string, non-integer, non-boolean value: error naming file and key.
+- A variable name that is not a shell name: error naming file and table.
 
 ## 7. Testing
 
