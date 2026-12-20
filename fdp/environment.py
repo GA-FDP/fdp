@@ -31,7 +31,6 @@ from fdp_schema import mds_tree_path
 # Selection moved to fdp/devices.py; re-exported so existing imports of
 # `fdp.environment._resolve_device_handle` (cli.py, tests, downstream shims
 # in toksearch_d3d / toksearch_mast) keep working.
-from .config import read_default_device as _config_default_device  # noqa: F401
 from .devices import (  # noqa: F401
     active_handles, candidate_devices, explicit_device_name,
     resolve_for_capability, _resolve_device_handle,

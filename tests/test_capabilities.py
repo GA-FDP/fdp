@@ -20,6 +20,7 @@ bearer auth. With the real catalog (d3d + mast) both are unambiguous.
 """
 
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -449,6 +450,85 @@ class TestBadDeviceNames(CatalogFixture):
         from fdp.devices import explicit_device_name
         os.environ["FDP_DEFAULT_DEVICE"] = ""
         self.assertIsNone(explicit_device_name())
+
+
+class TestExplicitDefaultFromConfigFiles(CatalogFixture):
+    """explicit_device_name reads every config file, not only
+    ~/.fdp/config.toml: a script run outside `fdp run` must see a default
+    set in fdp.toml or the environment file."""
+
+    YAMLS = (("d3d", _D3D_YAML), ("mast", _MAST_YAML))
+
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ, {"PATH": os.environ["PATH"]},
+                              clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        self.cwd = self._home / "work"
+        self.cwd.mkdir()
+        old = os.getcwd()
+        os.chdir(self.cwd)
+        self.addCleanup(os.chdir, old)
+        prefix_td = tempfile.TemporaryDirectory()
+        self.addCleanup(prefix_td.cleanup)
+        self.prefix = Path(prefix_td.name)
+        prefix = mock.patch.object(sys, "prefix", str(self.prefix))
+        prefix.start()
+        self.addCleanup(prefix.stop)
+
+    @staticmethod
+    def _write_default(path, name):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'[device]\ndefault = "{name}"\n')
+
+    def _project(self, name):
+        self._write_default(self.cwd / "fdp.toml", name)
+
+    def _envfile(self, name):
+        self._write_default(self.prefix / "etc" / "fdp" / "config.toml", name)
+
+    def _user(self, name):
+        self._write_default(self._home / ".fdp" / "config.toml", name)
+
+    def test_project_file_sets_the_default(self):
+        from fdp.devices import explicit_device_name
+        self._project("mast")
+        self.assertEqual(explicit_device_name(), "mast")
+
+    def test_environment_file_sets_the_default(self):
+        from fdp.devices import explicit_device_name, resolve_for_capability
+        self._envfile("mast")
+        self.assertEqual(explicit_device_name(), "mast")
+        with self.assertRaises(ValueError):
+            resolve_for_capability("origin")
+
+    def test_project_file_beats_environment_file(self):
+        from fdp.devices import explicit_device_name
+        self._project("d3d")
+        self._envfile("mast")
+        self.assertEqual(explicit_device_name(), "d3d")
+
+    def test_environment_file_beats_user_file(self):
+        from fdp.devices import explicit_device_name
+        self._envfile("mast")
+        self._user("d3d")
+        self.assertEqual(explicit_device_name(), "mast")
+
+    def test_env_var_beats_every_file(self):
+        from fdp.devices import explicit_device_name
+        self._project("mast")
+        self._envfile("mast")
+        self._user("mast")
+        os.environ["FDP_DEFAULT_DEVICE"] = "d3d"
+        self.assertEqual(explicit_device_name(), "d3d")
+
+    def test_unknown_default_reaches_the_unknown_device_error(self):
+        from fdp.devices import active_handles
+        self._envfile("nosuch")
+        with self.assertRaises(ValueError) as ctx:
+            active_handles()
+        self.assertIn("nosuch", str(ctx.exception))
 
 
 class TestNoDevicesInstalled(CatalogFixture):
