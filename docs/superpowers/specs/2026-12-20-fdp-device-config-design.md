@@ -144,7 +144,9 @@ its own `fdp.toml`. This is intended; it is what keeps workers and helpers
 consistent with the process that started them.
 
 With no default and several devices installed, no device-scoped raw variable
-is written, and one line goes to stderr:
+is written, and `setup_environment` issues a `NoDefaultDevice` warning (a
+`UserWarning` subclass, so callers can filter or catch it; Python prints it
+to stderr):
 
 ```
 fdp: several devices are installed (cmod, d3d, mast) and none is the default;
