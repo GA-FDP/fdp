@@ -63,11 +63,15 @@ def process_defaults() -> dict:
     environment's bin/ first on PATH, single-threaded numerics, and the CA
     bundle libfdpio reads. Any ``[env]`` table overrides all but PATH."""
     env_dir = Path(sys.executable).parent.parent
+    bin_dir = str(env_dir / "bin")
+    path = os.getenv("PATH", "")
+    if path.split(":", 1)[0] != bin_dir:
+        path = f"{bin_dir}:{path}"
     return {
         "MKL_NUM_THREADS": "1",
         "NUMEXPR_NUM_THREADS": "1",
         "OMP_NUM_THREADS": "1",
-        "PATH": f"{env_dir / 'bin'}:{os.getenv('PATH', '')}",
+        "PATH": path,
         "X509_CERT_FILE": str(env_dir / "ssl" / "cacert.pem"),
     }
 
@@ -245,12 +249,14 @@ def _without_expired_tokens(env, names, token_vars) -> dict:
         value = view.get(key)
         if value and auth._is_expired_jwt(value):
             warnings.warn(f"${key} is set but its token is expired; ignoring "
-                          "it. Unset it or run `fdp login`.")
+                          "it. Run `fdp login` for a fresh one.")
             del view[key]
     return view
 
 
-def _resolve(env) -> devconfig.Resolution:
+def _resolve(env, *, drop_expired=False) -> devconfig.Resolution:
+    """Resolve *env*. With *drop_expired*, expired tokens are also removed
+    from *env* itself, so children do not inherit them."""
     names = _catalog.names()
     if not names:
         raise NoDevicesError(_NO_DEVICES)
@@ -265,6 +271,9 @@ def _resolve(env) -> devconfig.Resolution:
             if stored:
                 bases[name][var] = stored
     view = _without_expired_tokens(env, names, token_vars)
+    if drop_expired:
+        for key in set(env) - set(view):
+            del env[key]
     return devconfig.resolve(view, bases, devconfig.file_layers(), token_vars)
 
 
@@ -334,7 +343,7 @@ def setup_environment(
     if device is not None:
         _handle(device)
         os.environ[DEFAULT_VAR] = device
-    res = _resolve(os.environ)
+    res = _resolve(os.environ, drop_expired=True)
     if overrides:
         if res.default is None:
             raise ValueError("setup_environment(**overrides) applies them to "
@@ -342,7 +351,7 @@ def setup_environment(
         p = prefix(res.default)
         for key, value in overrides.items():
             os.environ[p + key] = str(value)
-        res = _resolve(os.environ)
+        res = _resolve(os.environ, drop_expired=True)
 
     handle, token = _default_token(res, bearer_token, auto_login)
     _write(res, os.environ)
