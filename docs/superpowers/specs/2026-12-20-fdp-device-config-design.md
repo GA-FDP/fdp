@@ -207,9 +207,12 @@ Per device, highest first:
 4. that device's `fdp login` cache;
 5. `~/.fdp/token`.
 
-Expired JWTs are skipped with a warning, as now. The raw `BEARER_TOKEN` is the
-default device's token, so CI and anything reading the raw name behave as
-today. Interactive auto-login fires only for the default device; a missing
+Expired JWTs are skipped with a warning, as now. Tokens in config files
+(`[devices.d3d] BEARER_TOKEN = "..."`) are allowed and rank between items 3
+and 4, but expired ones are ignored with the same warning, so the stored token
+applies. A project `fdp.toml` should not hold a token, because it may be
+committed. The raw `BEARER_TOKEN` is the default device's token, so CI and
+anything reading the raw name behave as today. Interactive auto-login fires only for the default device; a missing
 token for another device is silent in P1 (toksearch reports it at read time
 in P2).
 
