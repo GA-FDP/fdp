@@ -121,6 +121,25 @@ default_tree_path = "pelican://x"
             with self.assertRaises(ConfigError):
                 read_layer(p)
 
+    def test_names_a_shell_cannot_export_are_errors(self):
+        from fdp.devconfig import ConfigError, read_layer
+        for table in ("env", "devices.d3d"):
+            for key in ("1X", "A B", "A-B", "A.B", "X\\u00e9"):
+                with self.subTest(table=table, key=key):
+                    p = _write(self.dir / "fdp.toml", f'[{table}]\n"{key}" = 1\n')
+                    with self.assertRaises(ConfigError) as cm:
+                        read_layer(p)
+                    self.assertIn(str(p), str(cm.exception))
+                    self.assertIn(f"[{table}]", str(cm.exception))
+
+    def test_shell_names_of_any_case_are_accepted(self):
+        from fdp.devconfig import read_layer
+        p = _write(self.dir / "fdp.toml",
+                   '[devices.d3d]\ndefault_tree_path = "x"\n_A1 = "y"\n'
+                   'MDS_PATH = "z"\n')
+        self.assertEqual(read_layer(p).devices["d3d"],
+                         {"default_tree_path": "x", "_A1": "y", "MDS_PATH": "z"})
+
     def test_non_table_device_entry_is_an_error(self):
         from fdp.devconfig import ConfigError, read_layer
         p = _write(self.dir / "fdp.toml", "[devices]\nx = 1\n")

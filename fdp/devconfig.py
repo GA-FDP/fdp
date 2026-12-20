@@ -85,8 +85,11 @@ def _string(value, source, key) -> str:
         f"{source}: {key} must be a string, integer or boolean")
 
 
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
 def _key(key, source, table) -> str:
-    if not key or "=" in key or "\0" in key:
+    if not _NAME.fullmatch(key):
         raise ConfigError(f"{source}: [{table}] has an invalid variable "
                           f"name {key!r}")
     return key
