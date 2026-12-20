@@ -27,6 +27,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from test_capabilities import no_config_files
+
 
 # Minimal catalog YAML for a fake d3d test tokamak. origin_server is set so
 # that capability-scoped commands (`fdp ls`) have a device to resolve to --
@@ -93,10 +95,12 @@ def _make_catalog_ep(name: str, yaml_text: str):
 
 
 def _patch_entry_points(stack, eps):
-    """Patch the catalog entry points to *eps* and reset the cache."""
+    """Patch the catalog entry points to *eps*, reset the cache, and keep
+    real config files out (``no_config_files``)."""
     from fdp.catalog import catalog as _cat
     stack.enter_context(mock.patch("fdp.catalog.entry_points",
                                     return_value=eps))
+    stack.enter_context(no_config_files())
     _cat._cache = None
     stack.callback(lambda: setattr(_cat, "_cache", None))
 

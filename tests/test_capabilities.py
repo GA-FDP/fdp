@@ -19,6 +19,7 @@ demanding a single global default. `ls` needs an origin server; `login` needs
 bearer auth. With the real catalog (d3d + mast) both are unambiguous.
 """
 
+import contextlib
 import os
 import sys
 import tempfile
@@ -96,8 +97,25 @@ def make_ep(name, yaml_text):
     return ep
 
 
+@contextlib.contextmanager
+def no_config_files():
+    """A temp cwd and a temp ``sys.prefix``, so neither a real ``fdp.toml``
+    above the test run nor a real ``<prefix>/etc/fdp/config.toml`` in the
+    test environment can set a default device. Yields (cwd, prefix)."""
+    with tempfile.TemporaryDirectory() as cwd_td, \
+            tempfile.TemporaryDirectory() as prefix_td, \
+            mock.patch.object(sys, "prefix", prefix_td):
+        old = os.getcwd()
+        os.chdir(cwd_td)
+        try:
+            yield Path(cwd_td), Path(prefix_td)
+        finally:
+            os.chdir(old)
+
+
 class CatalogFixture(unittest.TestCase):
-    """Registers a set of fake devices and an empty temp $HOME.
+    """Registers a set of fake devices, an empty temp $HOME, and a temp cwd
+    and ``sys.prefix`` (see ``no_config_files``).
 
     Subclasses override ``YAMLS``; ``self._home`` is the temp home for tests
     that need to write a config.toml. Every teardown step is registered with
@@ -129,6 +147,8 @@ class CatalogFixture(unittest.TestCase):
             Path, "home", return_value=self._home)
         self._home_patch.start()
         self.addCleanup(self._home_patch.stop)
+
+        self._cwd, self._prefix = self.enterContext(no_config_files())
 
     @staticmethod
     def _reset_catalog_cache():
@@ -470,12 +490,7 @@ class TestExplicitDefaultFromConfigFiles(CatalogFixture):
         old = os.getcwd()
         os.chdir(self.cwd)
         self.addCleanup(os.chdir, old)
-        prefix_td = tempfile.TemporaryDirectory()
-        self.addCleanup(prefix_td.cleanup)
-        self.prefix = Path(prefix_td.name)
-        prefix = mock.patch.object(sys, "prefix", str(self.prefix))
-        prefix.start()
-        self.addCleanup(prefix.stop)
+        self.prefix = self._prefix
 
     @staticmethod
     def _write_default(path, name):
