@@ -8,15 +8,34 @@ group, validates them against fdp_schema, and exposes them through a
 lazy-loaded singleton `catalog`.
 """
 
+import os
 from importlib.metadata import entry_points
 from fdp_schema import Tokamak, load_tokamak
+
+
+def _load_without_env_changes(ep):
+    """Load an entry point, undoing any change its import makes to os.environ.
+
+    Loading one imports the contributing package. A package that sets its
+    device's env at import would otherwise decide the env for every device,
+    since apply_environment never overwrites (toksearch_d3d#48).
+    """
+    before = dict(os.environ)
+    try:
+        return ep.load()
+    finally:
+        for key in set(os.environ) - set(before):
+            del os.environ[key]
+        for key, value in before.items():
+            if os.environ.get(key) != value:
+                os.environ[key] = value
 
 
 def _discover() -> dict[str, Tokamak]:
     """Load all contributed tokamak YAMLs from the entry-point group."""
     out: dict[str, Tokamak] = {}
     for ep in entry_points(group="fdp_schema.catalogs"):
-        source = ep.load()
+        source = _load_without_env_changes(ep)
         tk = load_tokamak(source)
         if tk.name in out:
             raise RuntimeError(

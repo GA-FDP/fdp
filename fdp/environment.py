@@ -33,9 +33,10 @@ from fdp_schema import mds_tree_path
 # in toksearch_d3d / toksearch_mast) keep working.
 from .config import read_default_device as _config_default_device  # noqa: F401
 from .devices import (  # noqa: F401
-    active_handles, candidate_devices, resolve_for_capability,
-    _resolve_device_handle,
+    active_handles, candidate_devices, explicit_device_name,
+    resolve_for_capability, _resolve_device_handle,
 )
+from .catalog import catalog as _catalog
 # The one remedy string for "you must pick a device", shared so composition
 # and selection never drift into two divergent sets of instructions.
 from .devices import _CHOOSE_HINT
@@ -253,6 +254,27 @@ def compose_device_config(handles) -> dict:
     return merged
 
 
+def _drop_other_devices_values(selected, config: dict, env) -> None:
+    """Remove from env any value the selected device sets differently and
+    another installed device would set exactly, so apply_environment
+    replaces it.
+
+    Such a value was inherited from an ``fdp env``/``fdp run`` for that other
+    device, not chosen by the user; left alone, it beats the device the user
+    just selected. A value no installed device produces is the user's own
+    and is kept.
+    """
+    others = [_catalog[n] for n in _catalog.names()
+              if n != selected.schema.name]
+    for other in others:
+        for key, value in build_device_config(other).items():
+            if key == "PATH" or value is None or key not in config:
+                continue
+            current = env.get(key)
+            if current == str(value) and current != str(config[key]):
+                del env[key]
+
+
 def resolve_bearer_token(handle, bearer_token=None) -> "str | None":
     """Resolve a usable bearer token for a device, or None when the device
     declares no bearer auth or nothing usable is found. Delegates to
@@ -305,14 +327,15 @@ def setup_environment(
     With no device selected, every registered device's environment is
     composed; a genuine key conflict raises DeviceEnvConflict. Selecting a
     device (argument, $FDP_DEFAULT_DEVICE, or ~/.fdp/config.toml) narrows to
-    that one. Env emission is locator-driven. Mutates os.environ in place and
-    is safe to call repeatedly.
-
-    Call it before importing MDSplus: the mdsip-pelican plugin reads its
-    environment when MDSplus loads it.
+    that one, and replaces values inherited from another installed device.
+    Env emission is locator-driven. Mutates os.environ in place and is safe
+    to call repeatedly.
     """
     handles = active_handles(device)
-    apply_environment(compose_device_config(handles), os.environ)
+    config = compose_device_config(handles)
+    if explicit_device_name(device) is not None:
+        _drop_other_devices_values(handles[0], config, os.environ)
+    apply_environment(config, os.environ)
 
     for key, value in overrides.items():
         os.environ[key] = str(value)
