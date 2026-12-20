@@ -320,21 +320,30 @@ class TestSchemas(unittest.TestCase):
 
 
 class TestSqlLocators(unittest.TestCase):
-    def test_the_sql_snapshot_locators_of_the_active_devices(self):
+    def _catalog(self, handle):
+        cat = mock.MagicMock()
+        cat.__getitem__.side_effect = lambda n: handle
+        return mock.patch("fdp.catalog.catalog", cat)
+
+    def test_the_sql_snapshot_locators_of_the_named_device(self):
         other = SimpleNamespace(kind="mds_tree", name="main")
         handle = SimpleNamespace(schema=SimpleNamespace(
             name="d3d", locators=[other, a_sql_locator()]))
-        with mock.patch("fdp.devices.active_handles",
-                        return_value=[handle]) as ah:
+        with self._catalog(handle):
             locs = ss.sql_locators("d3d")
-        ah.assert_called_once_with("d3d")
         self.assertEqual([l.name for l in locs], ["d3drdb"])
 
-    def test_a_device_without_one_has_none(self):
+    def test_no_device_means_the_default_device(self):
         handle = SimpleNamespace(schema=SimpleNamespace(
-            name="mast", locators=[SimpleNamespace(kind="zarr_store",
-                                                   name="main")]))
-        with mock.patch("fdp.devices.active_handles", return_value=[handle]):
+            name="d3d", locators=[a_sql_locator()]))
+        with self._catalog(handle), \
+                mock.patch("fdp.environment.default_device",
+                           return_value="d3d"):
+            self.assertEqual([l.name for l in ss.sql_locators(None)],
+                             ["d3drdb"])
+
+    def test_no_default_device_has_none(self):
+        with mock.patch("fdp.environment.default_device", return_value=None):
             self.assertEqual(ss.sql_locators(None), [])
 
 
