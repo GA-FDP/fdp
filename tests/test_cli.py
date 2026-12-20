@@ -17,11 +17,13 @@ Tests mock os.execvpe, subprocess.run, FdpFileSystem, and setup_environment
 to verify the CLI dispatches correctly without spawning subprocesses.
 """
 
+import contextlib
 import io
 import os
 import sys
 import unittest
 from contextlib import ExitStack, redirect_stdout
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -128,9 +130,33 @@ def _run_cli(argv, yaml_text: str = _D3D_TEST_YAML, name: str = "d3d"):
     return buf.getvalue(), exit_code
 
 
+def _run_env(yaml_text=_D3D_TEST_YAML, name="d3d"):
+    from fdp import cli
+    import tempfile
+    buf = io.StringIO()
+    with ExitStack() as stack:
+        _patch_catalog(stack, yaml_text, name)
+        td = stack.enter_context(tempfile.TemporaryDirectory())
+        stack.enter_context(mock.patch.dict(
+            os.environ, {"PATH": os.environ["PATH"], "HOME": td,
+                         "FDP_NO_AUTO_LOGIN": "1"}, clear=True))
+        stack.enter_context(mock.patch("fdp.devconfig.env_file_path",
+                                       return_value=Path(td) / "none.toml"))
+        stack.enter_context(mock.patch.object(Path, "home",
+                                              return_value=Path(td)))
+        stack.enter_context(contextlib.chdir(td))
+        stack.enter_context(mock.patch.object(sys, "argv", ["fdp", "env"]))
+        stack.enter_context(redirect_stdout(buf))
+        try:
+            cli.main()
+        except SystemExit:
+            pass
+    return buf.getvalue()
+
+
 class TestCliEnv(unittest.TestCase):
     def test_env_prints_export_lines(self):
-        out, _ = _run_cli(["fdp", "env"])
+        out = _run_env()
         # At least one export line for a generic var
         self.assertTrue(
             any(line.startswith("export ") for line in out.splitlines()),
@@ -140,7 +166,7 @@ class TestCliEnv(unittest.TestCase):
     def test_env_mast_clean_device_has_no_gated_exports(self):
         """A public, no-XRootD/no-token device prints only the universal +
         MAST_* exports — no XRootD/PTData/MDS/TDSVER/BEARER_TOKEN lines."""
-        out, _ = _run_cli(["fdp", "env"], _MAST_TEST_YAML, name="mast")
+        out = _run_env(_MAST_TEST_YAML, name="mast")
         lines = out.splitlines()
         forbidden = ("export XRD", "export PTDATA", "export TDSVER",
                      "export BEARER_TOKEN", "export MDS_PATH",
@@ -164,7 +190,7 @@ class TestCliEnv(unittest.TestCase):
     def test_env_d3d_device_emits_gated_exports(self):
         """The d3d-like device DOES print TDSVER + Pelican exports, pinning
         the CLI path's locator-gating in both directions."""
-        out, _ = _run_cli(["fdp", "env"])
+        out = _run_env()
         lines = out.splitlines()
         self.assertTrue(
             any(line.startswith("export TDSVER=") for line in lines),
@@ -738,19 +764,12 @@ class TestChatQueryEnvironment(unittest.TestCase):
         self.assertIn("hi", argv)
         self.assertNotIn("--device", argv)
 
-    def test_chat_exits_on_device_env_conflict(self):
-        """DeviceEnvConflict subclasses ValueError but is a genuine
-        multi-device disagreement, not an absent device -- it must stay
-        hard for chat too.
-
-        This injects the exception, so it pins the CLI's type dispatch only.
-        The end-to-end version -- two really-conflicting devices composed by
-        the real setup_environment -- lives in test_composition.py, next to
-        the fixtures that produce the conflict (it needs that module's temp
-        $HOME, since with two devices resolution does reach
-        ~/.fdp/config.toml)."""
+    def test_chat_exits_on_config_error(self):
+        """ConfigError subclasses ValueError but is a broken config file,
+        not an absent device -- it must stay hard for chat too. This injects
+        the exception, so it pins the CLI's type dispatch only."""
         from fdp import cli
-        from fdp.environment import DeviceEnvConflict
+        from fdp.devconfig import ConfigError
         buf = io.StringIO()
         with ExitStack() as stack:
             _patch_catalog(stack)
@@ -758,7 +777,7 @@ class TestChatQueryEnvironment(unittest.TestCase):
                 sys, "argv", ["fdp", "chat"]))
             stack.enter_context(mock.patch.object(
                 cli, "setup_environment",
-                side_effect=DeviceEnvConflict("devices disagree on FOO")))
+                side_effect=ConfigError("bad fdp.toml")))
             ev = stack.enter_context(
                 mock.patch.object(cli.os, "execvpe"))
             stack.enter_context(mock.patch.object(sys, "stderr", buf))
@@ -766,7 +785,7 @@ class TestChatQueryEnvironment(unittest.TestCase):
                 with self.assertRaises(SystemExit) as cm:
                     cli.main()
         self.assertEqual(cm.exception.code, 1)
-        self.assertIn("devices disagree on FOO", buf.getvalue())
+        self.assertIn("bad fdp.toml", buf.getvalue())
         self.assertNotIn("Warning", buf.getvalue())
         ev.assert_not_called()
 

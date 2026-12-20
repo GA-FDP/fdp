@@ -47,6 +47,15 @@ class _Base(CatalogFixture):
         for key in ("default_tree_path", "FDP_STORE_ROOT", "FDP_TEST_LEAK",
                     "BEARER_TOKEN", "OMP_NUM_THREADS"):
             os.environ.pop(key, None)
+        self.cwd = self._home / "work"
+        self.cwd.mkdir()
+        old = os.getcwd()
+        os.chdir(self.cwd)
+        self.addCleanup(os.chdir, old)
+        envfile = mock.patch("fdp.devconfig.env_file_path",
+                             return_value=self._home / "no-env-file.toml")
+        envfile.start()
+        self.addCleanup(envfile.stop)
         w = warnings.catch_warnings()
         w.__enter__()
         self.addCleanup(w.__exit__, None, None, None)
@@ -156,13 +165,12 @@ class TestSelectedDeviceReplacesAnotherDevicesValues(_Base):
         self.assertEqual(os.environ["default_tree_path"],
                          "pelican://elsewhere/mine/~t")
 
-    def test_without_a_selection_inherited_values_are_kept(self):
+    def test_without_a_selection_nothing_raw_is_written(self):
         os.environ["default_tree_path"] = _tree_path("d3d")
-        os.environ["FDP_STORE_ROOT"] = "pelican://test/fdp-d3d"
-        from fdp.environment import DeviceEnvConflict
-        with self.assertRaises(DeviceEnvConflict):
-            self.setup()  # d3d and devb still conflict when combined
-        self.assertEqual(os.environ["default_tree_path"], _tree_path("d3d"))
+        self.setup()     # several devices, no default
+        self.assertEqual(os.environ["FDP_DEV_D3D_default_tree_path"],
+                         _tree_path("d3d"))
+        self.assertNotIn("default_tree_path", os.environ)  # a d3d copy
 
 
 if __name__ == "__main__":

@@ -26,12 +26,8 @@ from pathlib import Path
 from . import auth, config
 from .catalog import catalog
 from .cmf.commands import register as _register_cmf
-from .devices import (
-    CAPABILITIES, NoDevicesError, active_handles, resolve_for_capability,
-)
-from .environment import (
-    compose_device_config, resolve_bearer_token, setup_environment,
-)
+from .devices import CAPABILITIES, NoDevicesError, resolve_for_capability
+from .environment import setup_environment
 from .filesystem import FdpFileSystem
 from .llm_shims import do_backends as _llm_do_backends
 from .llm_shims import do_chat as _llm_do_chat
@@ -52,20 +48,21 @@ BEST_EFFORT = "best-effort"   # needs_env: True | False | BEST_EFFORT
 # ----------------------------------------------------------------------
 
 def do_env(args) -> None:
-    handles = active_handles(args.device)
-    config = compose_device_config(handles)
-    catalog_mod.apply_flag(config, getattr(args, "catalog", None))
-    for key, value in config.items():
-        if value is None:
-            continue
-        print(f"export {key}={shlex.quote(str(value))}")
-    for handle in handles:
-        env_var = auth.bearer_env(handle)
-        if env_var is None:
-            continue
-        token = resolve_bearer_token(handle)
-        if token:
-            print(f"export {env_var}={shlex.quote(token)}")
+    """Print, as shell commands, the changes `fdp run` would make."""
+    before = dict(os.environ)
+    try:
+        setup_environment(device=args.device,
+                          bearer_token=args.bearer_token or None)
+    except (ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    catalog_mod.apply_flag(os.environ, getattr(args, "catalog", None))
+    for key in sorted(os.environ):
+        if before.get(key) != os.environ[key]:
+            print(f"export {key}={shlex.quote(os.environ[key])}")
+    for key in sorted(before):
+        if key not in os.environ:
+            print(f"unset {key}")
 
 
 def do_login(args) -> None:
@@ -580,7 +577,7 @@ def build_parser() -> argparse.ArgumentParser:
                             help="Print env vars for shell eval")
     _add_device_arg(p_env)
     _add_catalog_arg(p_env)
-    p_env.set_defaults(func=do_env)
+    p_env.set_defaults(func=do_env, needs_env=False)
 
     p_cat = sub.add_parser("catalog",
                            help="Show the published catalog a run would use")
@@ -758,9 +755,9 @@ def main(argv=None) -> None:
         except (ValueError, KeyError) as exc:
             # Only "nothing is installed here" is worth continuing past: it
             # is the fdp-dev-env case, and the user asked for a chat, not for
-            # data. A mistyped --device or a real DeviceEnvConflict (also a
-            # ValueError) still exits -- degrading there would hand the user
-            # an agent that silently cannot fetch anything.
+            # data. A mistyped --device or a broken config file (ConfigError,
+            # also a ValueError) still exits -- degrading there would hand
+            # the user an agent that silently cannot fetch anything.
             no_device_here = best_effort and isinstance(exc, NoDevicesError)
             if not no_device_here:
                 print(f"Error: {exc}", file=sys.stderr)
