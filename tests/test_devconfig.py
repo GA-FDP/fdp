@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from fdp.devconfig import Layer
+
 
 class TestPrefix(unittest.TestCase):
     def test_upper_cases_the_name(self):
@@ -224,6 +226,135 @@ class TestFileLayers(unittest.TestCase):
             layers = file_layers(cwd=project, home=home,
                                  prefix_dir=prefix_dir)
         self.assertEqual([l.source for l in layers], [str(p), str(e), str(u)])
+
+
+BASES = {
+    "d3d": {"default_tree_path": "D3D-TREE", "FDP_MDSIP_URL": "D3D-RELAY",
+            "BEARER_TOKEN": "D3D-TOKEN"},
+    "cmod": {"default_tree_path": "CMOD-TREE", "BEARER_TOKEN": "CMOD-TOKEN"},
+}
+TOKENS = {"d3d": "BEARER_TOKEN", "cmod": "BEARER_TOKEN"}
+
+
+def _resolve(env=None, layers=(), bases=None):
+    from fdp.devconfig import resolve
+    return resolve(env or {}, {k: dict(v) for k, v in (bases or BASES).items()},
+                   list(layers), TOKENS)
+
+
+class TestDefaultDevice(unittest.TestCase):
+    def test_env_var_wins(self):
+        r = _resolve({"FDP_DEFAULT_DEVICE": "cmod"},
+                     [Layer("f", default="d3d")])
+        self.assertEqual((r.default, r.default_source),
+                         ("cmod", "FDP_DEFAULT_DEVICE"))
+
+    def test_first_file_layer_with_a_default(self):
+        r = _resolve(layers=[Layer("p"), Layer("e", default="d3d"),
+                             Layer("u", default="cmod")])
+        self.assertEqual((r.default, r.default_source), ("d3d", "e"))
+
+    def test_sole_device_is_the_default(self):
+        r = _resolve(bases={"d3d": BASES["d3d"]})
+        self.assertEqual(r.default, "d3d")
+
+    def test_several_devices_and_no_default(self):
+        self.assertIsNone(_resolve().default)
+
+    def test_uninstalled_default_names_its_source(self):
+        from fdp.devconfig import ConfigError
+        with self.assertRaises(ConfigError) as cm:
+            _resolve(layers=[Layer("/p/fdp.toml", default="west")])
+        msg = str(cm.exception)
+        self.assertIn("'west'", msg)
+        self.assertIn("/p/fdp.toml", msg)
+        self.assertIn("cmod, d3d", msg)
+
+
+class TestPrecedence(unittest.TestCase):
+    """One row per adjacent pair of layers, for the default device d3d."""
+
+    def value(self, env=None, layers=()):
+        env = {"FDP_DEFAULT_DEVICE": "d3d", **(env or {})}
+        return _resolve(env, layers).devices["d3d"]["default_tree_path"]
+
+    def test_catalog_alone(self):
+        self.assertEqual(self.value(), "D3D-TREE")
+
+    def test_user_file_beats_catalog(self):
+        u = Layer("u", devices={"d3d": {"default_tree_path": "U"}})
+        self.assertEqual(self.value(layers=[u]), "U")
+
+    def test_env_file_beats_user_file(self):
+        e = Layer("e", devices={"d3d": {"default_tree_path": "E"}})
+        u = Layer("u", devices={"d3d": {"default_tree_path": "U"}})
+        self.assertEqual(self.value(layers=[e, u]), "E")
+
+    def test_project_beats_env_file(self):
+        p = Layer("p", devices={"d3d": {"default_tree_path": "P"}})
+        e = Layer("e", devices={"d3d": {"default_tree_path": "E"}})
+        self.assertEqual(self.value(layers=[p, e]), "P")
+
+    def test_raw_shell_beats_project(self):
+        p = Layer("p", devices={"d3d": {"default_tree_path": "P"}})
+        self.assertEqual(self.value({"default_tree_path": "RAW"}, [p]), "RAW")
+
+    def test_fdp_dev_beats_raw_shell(self):
+        env = {"default_tree_path": "RAW",
+               "FDP_DEV_D3D_default_tree_path": "NS"}
+        self.assertEqual(self.value(env), "NS")
+
+    def test_merge_is_per_variable(self):
+        p = Layer("p", devices={"d3d": {"default_tree_path": "P"}})
+        r = _resolve({"FDP_DEFAULT_DEVICE": "d3d"}, [p])
+        self.assertEqual(r.devices["d3d"]["FDP_MDSIP_URL"], "D3D-RELAY")
+
+    def test_raw_shell_reaches_the_default_device_only(self):
+        env = {"FDP_DEFAULT_DEVICE": "d3d", "default_tree_path": "RAW"}
+        r = _resolve(env)
+        self.assertEqual(r.devices["cmod"]["default_tree_path"], "CMOD-TREE")
+
+    def test_raw_shell_ignored_without_a_default(self):
+        r = _resolve({"default_tree_path": "RAW"})
+        self.assertEqual(r.devices["d3d"]["default_tree_path"], "D3D-TREE")
+
+    def test_raw_shell_only_for_variables_the_device_has(self):
+        r = _resolve({"FDP_DEFAULT_DEVICE": "d3d", "HOME": "/h"})
+        self.assertNotIn("HOME", r.devices["d3d"])
+
+
+class TestCopies(unittest.TestCase):
+    def test_another_devices_value_is_not_an_override(self):
+        env = {"FDP_DEFAULT_DEVICE": "cmod", "default_tree_path": "D3D-TREE",
+               "BEARER_TOKEN": "D3D-TOKEN"}
+        cmod = _resolve(env).devices["cmod"]
+        self.assertEqual(cmod["default_tree_path"], "CMOD-TREE")
+        self.assertEqual(cmod["BEARER_TOKEN"], "CMOD-TOKEN")
+
+    def test_another_devices_fdp_dev_value_marks_a_copy(self):
+        env = {"FDP_DEFAULT_DEVICE": "cmod",
+               "FDP_DEV_D3D_default_tree_path": "OUTER",
+               "default_tree_path": "OUTER"}
+        r = _resolve(env)
+        self.assertEqual(r.devices["cmod"]["default_tree_path"], "CMOD-TREE")
+        self.assertEqual(r.devices["d3d"]["default_tree_path"], "OUTER")
+
+    def test_a_value_no_device_has_is_the_users(self):
+        env = {"FDP_DEFAULT_DEVICE": "cmod", "default_tree_path": "MINE"}
+        self.assertEqual(_resolve(env).devices["cmod"]["default_tree_path"],
+                         "MINE")
+
+
+class TestNeutral(unittest.TestCase):
+    def test_env_tables_merge_project_first(self):
+        p = Layer("p", env={"A": "p"})
+        u = Layer("u", env={"A": "u", "B": "u"})
+        self.assertEqual(_resolve(layers=[p, u]).neutral,
+                         {"A": "p", "B": "u"})
+
+    def test_unknown_device_tables_are_ignored(self):
+        r = _resolve(layers=[Layer("p", devices={"west": {"X": "1"}})])
+        self.assertNotIn("west", r.devices)
 
 
 if __name__ == "__main__":
