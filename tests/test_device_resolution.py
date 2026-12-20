@@ -29,6 +29,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from test_capabilities import no_config_files
+
 
 _D3D_TEST_YAML = """\
 schema_version: 1
@@ -245,6 +247,7 @@ class TestSingleDeviceAutoSelect(unittest.TestCase):
         (home / ".fdp").mkdir()
         self._home_patch = mock.patch.object(Path, "home", return_value=home)
         self._home_patch.start()
+        self.enterContext(no_config_files())
 
     def tearDown(self):
         self._home_patch.stop()
