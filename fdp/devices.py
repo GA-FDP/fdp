@@ -28,8 +28,8 @@ this module only picks handles.
 import os
 
 from . import auth
+from . import devconfig
 from .catalog import catalog as _catalog
-from .config import read_default_device
 
 # Per-invocation remedy first, then the persistent ones. A default device
 # only decides which device gets the raw variable names; every installed
@@ -66,7 +66,14 @@ def _listed(names) -> str:
 
 def explicit_device_name(device: str | None = None) -> str | None:
     """The user's explicit choice, or None. Order: argument, then
-    ``$FDP_DEFAULT_DEVICE``, then ``~/.fdp/config.toml`` ``[device].default``.
+    ``$FDP_DEFAULT_DEVICE``, then the first ``[device] default`` among the
+    config files: ``fdp.toml`` (walking up from cwd), the environment file
+    ``<sys.prefix>/etc/fdp/config.toml``, then ``~/.fdp/config.toml``.
+
+    The sole installed device is deliberately not a fallback here; callers
+    decide what "no explicit choice" means. A name is not validated, so an
+    unknown one reaches the callers' unknown-device error. A malformed
+    config file raises ``devconfig.ConfigError``.
 
     An empty ``$FDP_DEFAULT_DEVICE`` counts as unset (it is what an
     unconditional ``export FDP_DEFAULT_DEVICE=$SOMETHING`` leaves behind).
@@ -75,8 +82,12 @@ def explicit_device_name(device: str | None = None) -> str | None:
     """
     if device is not None:
         return device
-    return (os.environ.get("FDP_DEFAULT_DEVICE")
-            or read_default_device() or None)
+    if os.environ.get("FDP_DEFAULT_DEVICE"):
+        return os.environ["FDP_DEFAULT_DEVICE"]
+    for layer in devconfig.file_layers():
+        if layer.default:
+            return layer.default
+    return None
 
 
 def _registered_names() -> list:
