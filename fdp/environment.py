@@ -32,7 +32,7 @@ from fdp_schema import mds_tree_path
 # `fdp.environment._resolve_device_handle` (cli.py, tests, downstream shims
 # in toksearch_d3d / toksearch_mast) keep working.
 from .devices import (  # noqa: F401
-    active_handles, candidate_devices, explicit_device_name,
+    candidate_devices, explicit_device_name,
     resolve_for_capability, _resolve_device_handle,
 )
 from .catalog import catalog as _catalog

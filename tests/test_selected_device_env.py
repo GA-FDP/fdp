@@ -31,9 +31,9 @@ _D3D_TREE = "pelican://test/fdp-d3d/mds/~t"
 
 
 def _tree_path(handle_name):
-    from fdp.devices import active_handles
+    from fdp.devices import _resolve_device_handle
     from fdp.environment import build_device_config
-    return build_device_config(active_handles(handle_name)[0])["default_tree_path"]
+    return build_device_config(_resolve_device_handle(handle_name))["default_tree_path"]
 
 
 class _Base(CatalogFixture):
@@ -141,9 +141,9 @@ class TestSelectedDeviceReplacesAnotherDevicesValues(_Base):
         self.assertNotIn("FDP_STORE_ROOT", os.environ)
 
     def test_key_both_devices_set_alike_is_kept(self):
-        from fdp.devices import active_handles
+        from fdp.devices import _resolve_device_handle
         from fdp.environment import build_device_config
-        shared = build_device_config(active_handles("d3d")[0])["OMP_NUM_THREADS"]
+        shared = build_device_config(_resolve_device_handle("d3d"))["OMP_NUM_THREADS"]
         os.environ["OMP_NUM_THREADS"] = shared
         self.setup("devb")
         self.assertEqual(os.environ["OMP_NUM_THREADS"], shared)
