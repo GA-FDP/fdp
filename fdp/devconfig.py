@@ -185,3 +185,76 @@ def file_layers(cwd=None, home=None, prefix_dir=None) -> "list[Layer]":
             if layer is not None:
                 layers.append(layer)
     return layers
+
+
+@dataclass
+class Resolution:
+    """What a set of layers resolves to.
+
+    ``devices`` holds every installed device's raw settings (``{VAR:
+    value}``); ``neutral`` the merged ``[env]`` tables.
+    """
+    default: "str | None"
+    default_source: "str | None"
+    devices: dict
+    neutral: dict
+    token_vars: dict
+
+
+def _default_device(env, names, layers):
+    if env.get(DEFAULT_VAR):
+        default, source = env[DEFAULT_VAR], DEFAULT_VAR
+    else:
+        default = source = None
+        for layer in layers:
+            if layer.default:
+                default, source = layer.default, layer.source
+                break
+    if default is None and len(names) == 1:
+        default, source = names[0], "the only installed device"
+    if default is not None and default not in names:
+        raise ConfigError(
+            f"default device {default!r} (from {source}) is not installed; "
+            f"installed: {', '.join(names)}")
+    return default, source
+
+
+def resolve(env, bases, layers, token_vars) -> Resolution:
+    """Resolve every installed device's settings and the default device.
+
+    Layers, highest first: ``FDP_DEV_*`` in *env*; raw variables in *env*
+    (the default device only, and only for variables it has, and never a
+    value another device has, which is a copy fdp made for it); the file
+    *layers*; *bases*.
+    """
+    names = sorted(bases)
+    default, source = _default_device(env, names, layers)
+    dev_env = parse_dev_env(env, names)
+
+    settings = {}
+    for name in names:
+        merged = dict(bases[name])
+        for layer in reversed(layers):
+            merged.update(layer.devices.get(name, {}))
+        settings[name] = merged
+    for name in names:
+        if name != default:
+            settings[name].update(dev_env[name])
+
+    if default is not None:
+        own = settings[default]
+        others = [settings[n] for n in names if n != default]
+        eligible = set(own)
+        if default in token_vars:
+            eligible.add(token_vars[default])
+        for var in eligible:
+            raw = env.get(var)
+            if raw is None or any(o.get(var) == raw for o in others):
+                continue
+            own[var] = raw
+        own.update(dev_env[default])
+
+    neutral = {}
+    for layer in reversed(layers):
+        neutral.update(layer.env)
+    return Resolution(default, source, settings, neutral, dict(token_vars))
