@@ -58,28 +58,26 @@ def _has_pelican_transport(handle) -> bool:
 
 
 
-def _generic_config(handle=None) -> dict:
-    """FDP env vars. Universal vars are always emitted; transport/auth
-    vars only when the device declares a locator that needs them. With
-    handle=None only the universal vars are returned."""
+def process_defaults() -> dict:
+    """fdp's own process plumbing, the same for every device: the
+    environment's bin/ first on PATH, single-threaded numerics, and the CA
+    bundle libfdpio reads. Any ``[env]`` table overrides all but PATH."""
     env_dir = Path(sys.executable).parent.parent
-    lib_dir = env_dir / "lib"
-    bin_dir = env_dir / "bin"
-
-    config = {
-        # Thread-affinity vars (keep NumPy / MKL single-threaded)
+    return {
         "MKL_NUM_THREADS": "1",
         "NUMEXPR_NUM_THREADS": "1",
         "OMP_NUM_THREADS": "1",
-        # Prepend env's bin/ to PATH
-        "PATH": f"{bin_dir}:{os.getenv('PATH', '')}",
+        "PATH": f"{env_dir / 'bin'}:{os.getenv('PATH', '')}",
+        "X509_CERT_FILE": str(env_dir / "ssl" / "cacert.pem"),
     }
 
-    kinds = _locator_kinds(handle)
 
-    # libfdpio reads X509_CERT_FILE as its CA bundle.
-    if _has_pelican_transport(handle):
-        config["X509_CERT_FILE"] = str(env_dir / "ssl" / "cacert.pem")
+def _device_plumbing(handle) -> dict:
+    """Settings derived from a device's locator kinds."""
+    env_dir = Path(sys.executable).parent.parent
+    lib_dir = env_dir / "lib"
+    kinds = _locator_kinds(handle)
+    config = {}
 
     # MDSplus TDI search path — only with an mds_tree locator. MDSplus takes
     # the first match along the path, so mdsip-fdp's PTDATA2/PTHEAD2 under
@@ -90,11 +88,12 @@ def _generic_config(handle=None) -> dict:
         tdi = [site_tdi] if site_tdi.is_dir() else []
         config["MDS_PATH"] = ";".join(str(p) for p in tdi + [env_dir / "tdi"])
 
-    # PTData library hookup — only with a ptdata_indexed locator.
+    # PTData library hookup — only with a ptdata_indexed locator. A user's
+    # own PTDATA_LOC reaches the default device as a raw override.
     if "ptdata_indexed" in kinds:
         shlib = ".dylib" if sys.platform == "darwin" else ".so"
         config.update({
-            "PTDATA_LOC": os.getenv("PTDATA_LOC", "1"),
+            "PTDATA_LOC": "1",
             "PTDATA_LIBRARY": str(lib_dir / f"libd3{shlib}"),
             # mdsip-fdp's PTDATA2/PTHEAD2 TDI (share/fdp/tdi) BUILD_CALL this.
             "PTD3D_LIBRARY": str(lib_dir / f"libptd3d{shlib}"),
@@ -104,8 +103,26 @@ def _generic_config(handle=None) -> dict:
     # pymssql TLS requirement — only with a sql locator.
     if "sql" in kinds:
         config["TDSVER"] = "7.0"
-
     return config
+
+
+def _generic_config(handle=None) -> dict:
+    """Process defaults plus locator-derived settings, as one dict. Kept for
+    ``build_device_config``; the CA bundle only for Pelican devices, as
+    before."""
+    config = process_defaults()
+    if not _has_pelican_transport(handle):
+        del config["X509_CERT_FILE"]
+    if handle is not None:
+        config.update(_device_plumbing(handle))
+    return config
+
+
+def device_base(handle) -> dict:
+    """A device's catalog-derived settings (layer 6), without fdp's process
+    defaults."""
+    base = {**_device_plumbing(handle), **_tokamak_env(handle)}
+    return {k: str(v) for k, v in base.items() if v is not None}
 
 
 def _tokamak_env(handle) -> dict[str, str]:
