@@ -103,28 +103,16 @@ def _sql_client():
 
 
 def sql_locators(device=None):
-    """The `sql_snapshot` locators of the device(s) this command acts on.
-
-    The same handles `setup_environment(device=...)` composed the
-    environment from -- so the shot-database snapshot recorded belongs to
-    the device whose FDP_STORE_ROOT the shots came from. Keys in the file
-    are locator names, so two devices both declaring one name would make
-    the file ambiguous: refused rather than one silently winning.
-    """
-    from .devices import active_handles
-    locs, seen = [], {}
-    for handle in active_handles(device):
-        for loc in handle.schema.locators:
-            if loc.kind != "sql_snapshot":
-                continue
-            if loc.name in seen:
-                sys.exit("devices {} and {} both declare a sql_snapshot "
-                         "locator named {!r}; pass --device to choose "
-                         "one.".format(seen[loc.name], handle.schema.name,
-                                       loc.name))
-            seen[loc.name] = handle.schema.name
-            locs.append(loc)
-    return locs
+    """The `sql_snapshot` locators of the device this command acts on: the
+    named one, else the default device -- whose FDP_STORE_ROOT the shots
+    came from. None without a default device."""
+    from .catalog import catalog
+    from . import environment
+    name = device or environment.default_device()
+    if name is None:
+        return []
+    return [loc for loc in catalog[name].schema.locators
+            if loc.kind == "sql_snapshot"]
 
 
 def resolve_sql_snapshots(locators):
