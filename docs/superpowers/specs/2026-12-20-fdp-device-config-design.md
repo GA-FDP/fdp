@@ -43,8 +43,8 @@ Layers, highest priority first:
 |---|---|---|
 | 1 | `os.environ` `FDP_DEV_<DEV>_<VAR>` and `FDP_DEFAULT_DEVICE`, set from Python (`fdp.configure`) or the shell | per device |
 | 2 | Raw variables in the shell (`BEARER_TOKEN`, `default_tree_path`, ...) | the default device only; see "Copies" |
-| 3 | `fdp.toml`: the first found walking up from the current directory, stopping at the enclosing git repository root, or at `$HOME` outside a repository | any |
-| 4 | The environment file `$CONDA_PREFIX/etc/fdp/config.toml` | any |
+| 3 | `fdp.toml`: the first found walking up from the current directory, stopping at the enclosing git repository root, or at `$HOME` outside a repository; outside both, only the current directory | any |
+| 4 | The environment file `<prefix>/etc/fdp/config.toml`, where `<prefix>` is the running Python's environment (`sys.prefix`, which is `$CONDA_PREFIX` when it is activated) | any |
 | 5 | `~/.fdp/config.toml` | any |
 | 6 | The device's catalog entry (locators and `extra_env`) | per device |
 
@@ -65,8 +65,9 @@ OMP_NUM_THREADS = "4"
 default_tree_path = "pelican://..."
 ```
 
-Every table is optional. Values are strings (TOML integers and booleans are
-converted with `str()`; anything else is an error naming the key). The
+Every table is optional. Values are strings: TOML integers become their decimal text,
+booleans become `true` or `false`, and anything else is an error naming the
+file and key. The
 existing `[device]` and `[llm]` tables of `~/.fdp/config.toml` are unchanged.
 
 ### Per-variable merge
@@ -141,8 +142,9 @@ CLI:
   this.
 - `fdp env` prints exactly the changes `fdp run` would make: `export` lines,
   and `unset` lines for removed copies.
-- `fdp catalog`, `fdp ls`, `fdp login` and `fdp device` build no environment.
-  `ls` and `login` read what they need through `fdp.device_settings(name)` and
+- `fdp login`, `fdp logout` and `fdp device` already build no environment.
+  `fdp catalog` and `fdp ls` keep building it: they act on the default device
+  (or `-D`), and building can no longer fail on a conflict. `ls` and `login`
   keep their capability rules for choosing a device.
 - `fdp device use <dev>` keeps writing `~/.fdp/config.toml`. When a higher
   layer overrides it, it says which (file path or `FDP_DEFAULT_DEVICE`).
@@ -207,6 +209,8 @@ filling them lazily would put fdp back on the read path.
   `MAST_*` raw, so they would break. toksearch_mast is changed to read
   `FDP_DEV_MAST_<VAR>` first and fall back to the raw name; this ships before
   the fdp-core bless that takes this fdp.
+- **`PTDATA_LOC`:** the catalog base sets it to `1`; a user's own raw
+  `PTDATA_LOC` reaches the default device as a layer-2 override.
 - **The pelicanthin helper:** works through `-D`, no change.
 - **CI `BEARER_TOKEN`:** works as the default device's token.
 - **Ordering constraint:** a d3d+mast install with no default gets no raw d3d
