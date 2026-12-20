@@ -247,6 +247,21 @@ def _without_expired_tokens(env, names, token_vars) -> dict:
     return view
 
 
+def _layers_without_expired_tokens(layers, token_vars) -> list:
+    """*layers* with expired bearer tokens removed from their device tables,
+    warning for each, so the device falls back to its stored token."""
+    for layer in layers:
+        for name, var in sorted(token_vars.items()):
+            table = layer.devices.get(name, {})
+            value = table.get(var)
+            if value and auth._is_expired_jwt(value):
+                warnings.warn(f"{layer.source}: [devices.{name}] {var} is "
+                              "set but its token is expired; ignoring it. "
+                              "Run `fdp login` for a fresh one.")
+                del table[var]
+    return layers
+
+
 def _resolve(env, *, drop_expired=False) -> devconfig.Resolution:
     """Resolve *env*. With *drop_expired*, expired tokens are also removed
     from *env* itself, so children do not inherit them."""
@@ -267,7 +282,9 @@ def _resolve(env, *, drop_expired=False) -> devconfig.Resolution:
     if drop_expired:
         for key in set(env) - set(view):
             del env[key]
-    return devconfig.resolve(view, bases, devconfig.file_layers(), token_vars)
+    layers = _layers_without_expired_tokens(devconfig.file_layers(),
+                                            token_vars)
+    return devconfig.resolve(view, bases, layers, token_vars)
 
 
 def _write(res, env) -> None:

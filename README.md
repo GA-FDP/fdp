@@ -103,6 +103,9 @@ OMP_NUM_THREADS = "4"
 default_tree_path = "pelican://..."
 ```
 
+Keep tokens out of a project `fdp.toml`, which may be committed; an expired
+token in any config file is ignored in favour of the one from `fdp login`.
+
 From Python:
 
 ```python

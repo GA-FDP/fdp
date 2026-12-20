@@ -215,6 +215,38 @@ class TestTokens(_EnvBase):
         expired = [w for w in self.warnings if "expired" in str(w.message)]
         self.assertEqual(len(expired), 1)
 
+    def test_unexpired_file_token_beats_the_stored_one(self):
+        self._cache("d3d")
+        mine = self._jwt()
+        self.fdp_toml(f'[devices.d3d]\nBEARER_TOKEN = "{mine}"\n')
+        self.setup("d3d")
+        self.assertEqual(os.environ["BEARER_TOKEN"], mine)
+
+    def test_expired_file_token_falls_back_with_a_warning(self):
+        cached = self._cache("d3d")
+        stale = self._jwt(-60)
+        self.fdp_toml(f'[devices.d3d]\nBEARER_TOKEN = "{stale}"\n')
+        self.setup("d3d")
+        self.assertEqual(os.environ["BEARER_TOKEN"], cached)
+        self.assertEqual(os.environ["FDP_DEV_D3D_BEARER_TOKEN"], cached)
+        msgs = [str(w.message) for w in self.warnings if "expired" in
+                str(w.message)]
+        self.assertEqual(len(msgs), 1, msgs)
+        self.assertIn("fdp.toml", msgs[0])
+        self.assertNotIn(stale, msgs[0])
+
+    def test_expired_file_token_for_another_device_falls_back(self):
+        devb = self._cache("devb")
+        self.fdp_toml(f'[devices.devb]\nBEARER_TOKEN = "{self._jwt(-60)}"\n')
+        self.setup("d3d")
+        self.assertEqual(os.environ["FDP_DEV_DEVB_BEARER_TOKEN"], devb)
+
+    def test_expired_file_token_without_a_stored_one_is_not_passed_on(self):
+        self.fdp_toml(f'[devices.d3d]\nBEARER_TOKEN = "{self._jwt(-60)}"\n')
+        self.setup("d3d")
+        self.assertNotIn("BEARER_TOKEN", os.environ)
+        self.assertNotIn("FDP_DEV_D3D_BEARER_TOKEN", os.environ)
+
     def test_explicit_token_for_the_default_device(self):
         self._cache("d3d")
         explicit = self._jwt()
