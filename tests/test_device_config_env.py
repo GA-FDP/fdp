@@ -139,6 +139,12 @@ class TestWritesEveryDevice(_EnvBase):
 
 
 class TestNestedRuns(_EnvBase):
+    def test_path_does_not_grow(self):
+        self.setup("d3d")
+        path = os.environ["PATH"]
+        self.setup("d3d")
+        self.assertEqual(os.environ["PATH"], path)
+
     def test_d3d_run_inside_devb_run_and_back(self):
         self.setup("d3d")
         os.environ.pop("FDP_DEFAULT_DEVICE")      # the inner run's -D decides
@@ -199,6 +205,15 @@ class TestTokens(_EnvBase):
         self.setup("d3d")
         self.assertEqual(os.environ["BEARER_TOKEN"], cached)
         self.assertTrue(any("expired" in str(w.message) for w in self.warnings))
+
+    def test_expired_token_without_a_stored_one_is_not_passed_on(self):
+        os.environ["BEARER_TOKEN"] = self._jwt(-60)
+        self.setup("d3d")
+        self.assertNotIn("BEARER_TOKEN", os.environ)
+        self.assertNotIn("FDP_DEV_D3D_BEARER_TOKEN", os.environ)
+        self.setup("d3d")
+        expired = [w for w in self.warnings if "expired" in str(w.message)]
+        self.assertEqual(len(expired), 1)
 
     def test_explicit_token_for_the_default_device(self):
         self._cache("d3d")
