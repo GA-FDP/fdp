@@ -1,0 +1,125 @@
+# Copyright 2024 General Atomics
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""A selected device gets its own environment (toksearch_d3d#48).
+
+Two ways another device's values used to win: a device package writing its
+env into os.environ when fdp imported its catalog entry point, and a value
+inherited from an earlier ``fdp env``/``fdp run`` for another device.
+"""
+
+import os
+import unittest
+import warnings
+from unittest import mock
+
+from test_capabilities import CatalogFixture, _D3D_YAML, _DEVB_YAML, make_ep
+
+_D3D_TREE = "pelican://test/fdp-d3d/mds/~t"
+
+
+def _tree_path(handle_name):
+    from fdp.devices import active_handles
+    from fdp.environment import build_device_config
+    return build_device_config(active_handles(handle_name)[0])["default_tree_path"]
+
+
+class _Base(CatalogFixture):
+    YAMLS = (("d3d", _D3D_YAML), ("devb", _DEVB_YAML))
+
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ, {"FDP_NO_AUTO_LOGIN": "1"})
+        env.start()
+        self.addCleanup(env.stop)
+        for key in ("default_tree_path", "FDP_STORE_ROOT", "FDP_TEST_LEAK"):
+            os.environ.pop(key, None)
+        w = warnings.catch_warnings()
+        w.__enter__()
+        self.addCleanup(w.__exit__, None, None, None)
+        warnings.simplefilter("ignore")
+
+    def setup(self, device=None):
+        from fdp.environment import setup_environment
+        setup_environment(device)
+
+
+class TestDiscoveryLeavesEnvironmentAlone(_Base):
+    """Loading an entry point that writes os.environ, as toksearch_d3d's
+    import did, must not change the environment fdp goes on to build."""
+
+    def setUp(self):
+        super().setUp()
+
+        def leaky_load():
+            os.environ["default_tree_path"] = _D3D_TREE
+            os.environ["FDP_TEST_LEAK"] = "1"
+            return make_ep("d3d", _D3D_YAML).load()
+
+        eps = [make_ep("d3d", _D3D_YAML), make_ep("devb", _DEVB_YAML)]
+        eps[0].load.side_effect = leaky_load
+        patch = mock.patch("fdp.catalog.entry_points", return_value=eps)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self._reset_catalog_cache()
+
+    def test_discovery_restores_environment(self):
+        from fdp.catalog import catalog
+        catalog.names()
+        self.assertNotIn("default_tree_path", os.environ)
+        self.assertNotIn("FDP_TEST_LEAK", os.environ)
+
+    def test_discovery_restores_a_value_it_changed(self):
+        os.environ["default_tree_path"] = "mine"
+        from fdp.catalog import catalog
+        catalog.names()
+        self.assertEqual(os.environ["default_tree_path"], "mine")
+
+    def test_selected_device_gets_its_own_tree_path(self):
+        self.setup("devb")
+        self.assertEqual(os.environ["default_tree_path"], _tree_path("devb"))
+
+
+class TestSelectedDeviceReplacesAnotherDevicesValues(_Base):
+
+    def test_inherited_value_from_another_device_is_replaced(self):
+        os.environ["default_tree_path"] = _tree_path("d3d")
+        os.environ["FDP_STORE_ROOT"] = "pelican://test/fdp-d3d"
+        self.setup("devb")
+        self.assertEqual(os.environ["default_tree_path"], _tree_path("devb"))
+        self.assertEqual(os.environ["FDP_STORE_ROOT"], "pelican://test/fdp-devb")
+
+    def test_default_device_variable_counts_as_a_selection(self):
+        os.environ["default_tree_path"] = _tree_path("d3d")
+        os.environ["FDP_DEFAULT_DEVICE"] = "devb"
+        self.setup()
+        self.assertEqual(os.environ["default_tree_path"], _tree_path("devb"))
+
+    def test_users_own_value_still_wins(self):
+        os.environ["default_tree_path"] = "pelican://elsewhere/mine/~t"
+        self.setup("devb")
+        self.assertEqual(os.environ["default_tree_path"],
+                         "pelican://elsewhere/mine/~t")
+
+    def test_without_a_selection_inherited_values_are_kept(self):
+        os.environ["default_tree_path"] = _tree_path("d3d")
+        os.environ["FDP_STORE_ROOT"] = "pelican://test/fdp-d3d"
+        from fdp.environment import DeviceEnvConflict
+        with self.assertRaises(DeviceEnvConflict):
+            self.setup()  # d3d and devb still conflict when combined
+        self.assertEqual(os.environ["default_tree_path"], _tree_path("d3d"))
+
+
+if __name__ == "__main__":
+    unittest.main()
