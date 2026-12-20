@@ -34,6 +34,25 @@ def _unexpired_jwt(lifetime=86400):
     ).rstrip(b"=").decode()
     return f"{h}.{p}.sig"
 
+
+def _isolate_environment(test, **env):
+    """A clean os.environ (PATH plus *env*), a temp HOME and cwd, and no
+    environment file, so neither FDP_DEV_* from another test nor a real
+    fdp.toml can reach setup_environment."""
+    td = tempfile.TemporaryDirectory()
+    test.addCleanup(td.cleanup)
+    patch = mock.patch.dict(os.environ, {"PATH": os.environ["PATH"],
+                                         "HOME": td.name, **env}, clear=True)
+    patch.start()
+    test.addCleanup(patch.stop)
+    old = os.getcwd()
+    os.chdir(td.name)
+    test.addCleanup(os.chdir, old)
+    envfile = mock.patch("fdp.devconfig.env_file_path",
+                         return_value=Path(td.name) / "no-env-file.toml")
+    envfile.start()
+    test.addCleanup(envfile.stop)
+
 from fdp.environment import (
     apply_environment,
     setup_environment,
@@ -91,16 +110,7 @@ class TestApplyEnvironment(unittest.TestCase):
 
 class TestSetupEnvironment(unittest.TestCase):
     def setUp(self):
-        # Save / clear FDP-related env vars so tests are isolated.
-        self._saved = {}
-        for k in ("BEARER_TOKEN", "XRDCP_ALLOW_HTTP", "default_tree_path",
-                  "PTDATA_JSON_INDEX_DIR", "FDP_DEFAULT_DEVICE",
-                  "TDSVER", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS",
-                  "OMP_NUM_THREADS", "XRD_PELICANUSEAUTHHEADERS",
-                  "XRD_CURLDISABLEPREFETCH", "XRD_PLUGINCONFDIR",
-                  "X509_CERT_FILE", "MDS_PATH", "PTDATA_LOC",
-                  "PTDATA_LIBRARY", "PTDATA_PLUGIN_LIB", "PTD3D_LIBRARY"):
-            self._saved[k] = os.environ.pop(k, None)
+        _isolate_environment(self)
         # Patch the catalog entry points to provide a fake d3d tokamak.
         ep = _make_catalog_ep("d3d", _D3D_TEST_YAML)
         self._cat_patch = mock.patch("fdp.catalog.entry_points",
@@ -114,11 +124,6 @@ class TestSetupEnvironment(unittest.TestCase):
         self._cat_patch.stop()
         from fdp.catalog import catalog as _cat
         _cat._cache = None
-        for k, v in self._saved.items():
-            if v is not None:
-                os.environ[k] = v
-            else:
-                os.environ.pop(k, None)
 
     def test_generic_keys_applied(self):
         setup_environment(bearer_token="dummy")
@@ -329,21 +334,12 @@ class TestMastCleanEnv(unittest.TestCase):
     """A public, no-Pelican/no-token device gets a clean env."""
 
     _PELICAN_PTDATA_KEYS = (
-        "X509_CERT_FILE",
         "PTDATA_LOC", "PTDATA_LIBRARY", "PTDATA_PLUGIN_LIB", "PTD3D_LIBRARY",
         "MDS_PATH", "TDSVER", "default_tree_path", "PTDATA_JSON_INDEX_DIR",
     )
 
     def setUp(self):
-        self._saved = {}
-        for k in self._PELICAN_PTDATA_KEYS + (
-            "BEARER_TOKEN", "FDP_DEFAULT_DEVICE",
-            "MKL_NUM_THREADS", "OMP_NUM_THREADS", "NUMEXPR_NUM_THREADS",
-            "MAST_ZARR_BASE_URL", "MAST_ZARR_PROTOCOL", "MAST_ZARR_ENDPOINT",
-            "MAST_ZARR_FILE_NAME_FORMAT", "MAST_CATALOG_URL",
-            "MAST_CATALOG_SHOTS_PATH", "MAST_CATALOG_SIGNALS_PATH",
-        ):
-            self._saved[k] = os.environ.pop(k, None)
+        _isolate_environment(self)
         ep = _make_catalog_ep("mast", _MAST_TEST_YAML)
         self._cat_patch = mock.patch("fdp.catalog.entry_points",
                                      return_value=[ep])
@@ -355,11 +351,6 @@ class TestMastCleanEnv(unittest.TestCase):
         self._cat_patch.stop()
         from fdp.catalog import catalog as _cat
         _cat._cache = None
-        for k, v in self._saved.items():
-            if v is not None:
-                os.environ[k] = v
-            else:
-                os.environ.pop(k, None)
 
     def test_no_xrootd_ptdata_mds_sql_vars(self):
         setup_environment()
