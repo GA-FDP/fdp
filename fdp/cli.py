@@ -422,6 +422,14 @@ def do_device(args) -> None:
         config.set_default_device(args.name)
         print(f"Default device set to '{args.name}' in "
               f"{config.config_path()}.")
+        from .environment import default_device_source
+        try:
+            name, source = default_device_source()
+        except ValueError:
+            return
+        if source != str(config.config_path()):
+            print(f"Note: {source} sets the default device to '{name}', "
+                  "which overrides this.")
     else:
         raise ValueError(
             f"Unknown device subcommand: {args.device_command!r}")

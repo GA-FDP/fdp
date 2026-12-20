@@ -285,5 +285,48 @@ class TestPythonApi(_EnvBase):
                          ("devb", str(self.cwd / "fdp.toml")))
 
 
+class TestCliEnvDiff(_EnvBase):
+    def run_cli(self, *argv):
+        import io, sys
+        from contextlib import redirect_stdout
+        from fdp import cli
+        buf = io.StringIO()
+        with mock.patch.object(sys, "argv", ["fdp", *argv]), \
+                redirect_stdout(buf):
+            try:
+                cli.main()
+            except SystemExit as exc:
+                self.assertIn(exc.code, (0, None))
+        return buf.getvalue().splitlines()
+
+    def test_env_prints_what_run_would_set(self):
+        snapshot = dict(os.environ)
+        lines = self.run_cli("-D", "d3d", "env")
+        import shlex
+        self.assertIn(f"export default_tree_path={shlex.quote(_D3D)}", lines)
+        self.assertIn("export FDP_DEFAULT_DEVICE=d3d", lines)
+        self.assertTrue(any(l.startswith("export FDP_DEV_DEVB_") for l in lines))
+        os.environ.clear(); os.environ.update(snapshot)
+        from fdp.environment import setup_environment
+        setup_environment("d3d")
+        expected = {k for k, v in os.environ.items() if snapshot.get(k) != v}
+        printed = {l.split("=", 1)[0][len("export "):]
+                   for l in lines if l.startswith("export ")}
+        self.assertEqual(printed, expected)
+
+    def test_env_unsets_another_devices_copies(self):
+        from fdp.environment import setup_environment
+        setup_environment("d3d")
+        os.environ.pop("FDP_DEFAULT_DEVICE")
+        lines = self.run_cli("-D", "mast", "env")
+        self.assertIn("unset default_tree_path", lines)
+
+    def test_device_use_notes_an_overriding_project_file(self):
+        self.fdp_toml('[device]\ndefault = "devb"\n')
+        lines = self.run_cli("device", "use", "d3d")
+        self.assertTrue(any("fdp.toml" in l and "overrides" in l
+                            for l in lines), lines)
+
+
 if __name__ == "__main__":
     unittest.main()
