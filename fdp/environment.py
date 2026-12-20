@@ -363,3 +363,53 @@ def setup_environment(
             "none is the default; reads that name no device will fail. Set "
             "one in fdp.toml ([device] default = \"...\"), with "
             "`fdp device use <name>`, or with FDP_DEFAULT_DEVICE."))
+
+
+def _require_installed(name) -> None:
+    names = _catalog.names()
+    if name not in names:
+        raise ValueError(f"unknown device {name!r}; installed: "
+                         f"{', '.join(names)}")
+
+
+def configure(device: str | None = None, *,
+              default_device: str | None = None, **vars) -> None:
+    """Set device configuration from Python, above every other layer.
+
+    ``configure(default_device="cmod")`` writes FDP_DEFAULT_DEVICE;
+    ``configure("cmod", default_tree_path=...)`` writes
+    FDP_DEV_CMOD_default_tree_path. Both go into os.environ, so workers and
+    subprocesses inherit them; the environment is then rebuilt.
+    """
+    if vars and device is None:
+        raise TypeError("configure(**vars) needs a device; set "
+                        "device-neutral values in os.environ directly")
+    for name in (device, default_device):
+        if name is not None:
+            _require_installed(name)
+    if default_device is not None:
+        os.environ[DEFAULT_VAR] = default_device
+    if device is not None:
+        p = prefix(device)
+        for key, value in vars.items():
+            os.environ[p + key] = str(value)
+    setup_environment()
+
+
+def device_settings(name: str) -> dict:
+    """One device's resolved raw settings; changes nothing."""
+    _require_installed(name)
+    return dict(_resolve(os.environ).devices[name])
+
+
+def default_device() -> "str | None":
+    """The default device, or None when several are installed and none is
+    configured."""
+    return _resolve(os.environ).default
+
+
+def default_device_source() -> "tuple[str | None, str | None]":
+    """(default device, where it came from): ``FDP_DEFAULT_DEVICE``, a
+    config file's path, or "the only installed device"."""
+    res = _resolve(os.environ)
+    return res.default, res.default_source
