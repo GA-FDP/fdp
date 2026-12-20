@@ -40,5 +40,180 @@ class TestDeviceBase(CatalogFixture):
             self.assertNotIn(None, device_base(catalog[name]).values())
 
 
+_D3D = "pelican://test::/fdp-d3d/mds/~t"
+_DEVB = "pelican://test::/fdp-devb/mds/~t"
+
+
+class _EnvBase(CatalogFixture):
+    """Fake d3d + devb + mast, a temp HOME and cwd, no env file, a clean
+    environment apart from PATH."""
+    YAMLS = (("d3d", _D3D_YAML), ("devb", _DEVB_YAML), ("mast", _MAST_YAML))
+
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ, {"PATH": os.environ["PATH"],
+                                           "FDP_NO_AUTO_LOGIN": "1"},
+                              clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        self.cwd = self._home / "work"
+        self.cwd.mkdir()
+        old = os.getcwd()
+        os.chdir(self.cwd)
+        self.addCleanup(os.chdir, old)
+        envfile = mock.patch("fdp.devconfig.env_file_path",
+                             return_value=self._home / "no-env-file.toml")
+        envfile.start()
+        self.addCleanup(envfile.stop)
+        w = warnings.catch_warnings(record=True)
+        self.warnings = w.__enter__()
+        self.addCleanup(w.__exit__, None, None, None)
+        warnings.simplefilter("always")
+
+    def setup(self, device=None, **kw):
+        from fdp.environment import setup_environment
+        setup_environment(device, **kw)
+
+    def fdp_toml(self, text):
+        (self.cwd / "fdp.toml").write_text(text)
+
+
+class TestWritesEveryDevice(_EnvBase):
+    def test_fdp_dev_for_every_device_and_raw_for_the_default(self):
+        self.fdp_toml('[device]\ndefault = "d3d"\n')
+        self.setup()
+        self.assertEqual(os.environ["FDP_DEV_D3D_default_tree_path"], _D3D)
+        self.assertEqual(os.environ["FDP_DEV_DEVB_default_tree_path"], _DEVB)
+        self.assertIn("FDP_DEV_MAST_MAST_ZARR_BASE_URL", os.environ)
+        self.assertEqual(os.environ["default_tree_path"], _D3D)
+        self.assertEqual(os.environ["FDP_DEFAULT_DEVICE"], "d3d")
+        self.assertNotIn("MAST_ZARR_BASE_URL", os.environ)
+
+    def test_two_devices_never_conflict(self):
+        self.setup()          # no default: used to raise DeviceEnvConflict
+        self.assertIn("FDP_DEV_D3D_default_tree_path", os.environ)
+
+    def test_no_default_writes_no_device_raw_and_warns_once(self):
+        self.setup()
+        self.assertNotIn("default_tree_path", os.environ)
+        self.assertNotIn("FDP_DEFAULT_DEVICE", os.environ)
+        msgs = [str(w.message) for w in self.warnings]
+        self.assertTrue(any("none is the default" in m for m in msgs), msgs)
+
+    def test_device_argument_is_the_default_for_this_process(self):
+        self.setup("devb")
+        self.assertEqual(os.environ["FDP_DEFAULT_DEVICE"], "devb")
+        self.assertEqual(os.environ["default_tree_path"], _DEVB)
+
+    def test_unknown_device_argument(self):
+        with self.assertRaises(ValueError):
+            self.setup("west")
+
+    def test_process_defaults_and_env_table(self):
+        self.fdp_toml('[device]\ndefault = "d3d"\n[env]\nOMP_NUM_THREADS = 4\n'
+                      'MY_FLAG = "x"\n')
+        self.setup()
+        self.assertEqual(os.environ["OMP_NUM_THREADS"], "4")
+        self.assertEqual(os.environ["MY_FLAG"], "x")
+        self.assertEqual(os.environ["MKL_NUM_THREADS"], "1")
+
+    def test_shell_beats_env_table_for_neutral_values(self):
+        os.environ["OMP_NUM_THREADS"] = "8"
+        self.fdp_toml('[env]\nOMP_NUM_THREADS = 4\n')
+        self.setup("d3d")
+        self.assertEqual(os.environ["OMP_NUM_THREADS"], "8")
+
+    def test_overrides_apply_to_the_default_device(self):
+        self.setup("d3d", PTDATA_LOC="2")
+        self.assertEqual(os.environ["FDP_DEV_D3D_PTDATA_LOC"], "2")
+
+    def test_overrides_without_a_default_raise(self):
+        with self.assertRaises(ValueError):
+            self.setup(PTDATA_LOC="2")
+
+    def test_malformed_project_file_raises(self):
+        from fdp.devconfig import ConfigError
+        self.fdp_toml("[device\n")
+        with self.assertRaises(ConfigError):
+            self.setup("d3d")
+
+
+class TestNestedRuns(_EnvBase):
+    def test_d3d_run_inside_devb_run_and_back(self):
+        self.setup("d3d")
+        os.environ.pop("FDP_DEFAULT_DEVICE")      # the inner run's -D decides
+        self.setup("devb")
+        self.assertEqual(os.environ["default_tree_path"], _DEVB)
+        self.assertEqual(os.environ["FDP_STORE_ROOT"], "pelican://test/fdp-devb")
+        self.setup("d3d")
+        self.assertEqual(os.environ["default_tree_path"], _D3D)
+
+    def test_other_devices_own_keys_are_removed(self):
+        self.setup("d3d")
+        self.assertIn("FDP_STORE_ROOT", os.environ)
+        self.setup("mast")
+        self.assertNotIn("FDP_STORE_ROOT", os.environ)
+        self.assertNotIn("default_tree_path", os.environ)
+        self.assertIn("MAST_ZARR_BASE_URL", os.environ)
+
+
+class TestTokens(_EnvBase):
+    def _jwt(self, lifetime=86400):
+        import base64, json, time
+        enc = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+        payload = json.dumps({"exp": int(time.time()) + lifetime,
+                              "n": os.urandom(4).hex()}).encode()
+        return f"{enc(b'{}')}.{enc(payload)}.sig"
+
+    def _cache(self, device):
+        token = self._jwt()
+        cache = self._home / ".fdp" / "cache"
+        cache.mkdir(exist_ok=True)
+        (cache / f"{device}.token").write_text(token)
+        return token
+
+    def test_each_device_gets_its_own_cached_token(self):
+        d3d, devb = self._cache("d3d"), self._cache("devb")
+        self.setup("d3d")
+        self.assertEqual(os.environ["FDP_DEV_D3D_BEARER_TOKEN"], d3d)
+        self.assertEqual(os.environ["FDP_DEV_DEVB_BEARER_TOKEN"], devb)
+        self.assertEqual(os.environ["BEARER_TOKEN"], d3d)
+
+    def test_raw_token_is_the_default_devices(self):
+        self._cache("d3d"); self._cache("devb")
+        mine = self._jwt()
+        os.environ["BEARER_TOKEN"] = mine
+        self.setup("devb")
+        self.assertEqual(os.environ["FDP_DEV_DEVB_BEARER_TOKEN"], mine)
+        self.assertNotEqual(os.environ["FDP_DEV_D3D_BEARER_TOKEN"], mine)
+
+    def test_another_devices_token_is_a_copy(self):
+        d3d, devb = self._cache("d3d"), self._cache("devb")
+        os.environ["BEARER_TOKEN"] = d3d
+        self.setup("devb")
+        self.assertEqual(os.environ["BEARER_TOKEN"], devb)
+
+    def test_expired_env_token_falls_back_with_a_warning(self):
+        cached = self._cache("d3d")
+        os.environ["FDP_DEV_D3D_BEARER_TOKEN"] = self._jwt(-60)
+        self.setup("d3d")
+        self.assertEqual(os.environ["BEARER_TOKEN"], cached)
+        self.assertTrue(any("expired" in str(w.message) for w in self.warnings))
+
+    def test_explicit_token_for_the_default_device(self):
+        self._cache("d3d")
+        explicit = self._jwt()
+        self.setup("d3d", bearer_token=explicit)
+        self.assertEqual(os.environ["BEARER_TOKEN"], explicit)
+
+    def test_missing_token_warns_for_the_default_device_only(self):
+        os.environ.pop("FDP_NO_AUTO_LOGIN")
+        with mock.patch("fdp.auth._auto_login_allowed", return_value=False):
+            self.setup("d3d")
+        msgs = [str(w.message) for w in self.warnings]
+        self.assertTrue(any("'d3d'" in m and "fdp login" in m for m in msgs))
+        self.assertFalse(any("'devb'" in m for m in msgs))
+
+
 if __name__ == "__main__":
     unittest.main()

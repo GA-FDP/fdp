@@ -37,9 +37,9 @@ from .devices import (  # noqa: F401
     resolve_for_capability, _resolve_device_handle,
 )
 from .catalog import catalog as _catalog
-# The one remedy string for "you must pick a device", shared so composition
-# and selection never drift into two divergent sets of instructions.
-from .devices import _CHOOSE_HINT
+from . import devconfig
+from .devconfig import DEFAULT_VAR, prefix
+from .devices import NoDevicesError, _NO_DEVICES, _handle
 
 
 def _locator_kinds(handle) -> set:
@@ -224,81 +224,6 @@ def build_device_config(handle) -> dict:
     return config
 
 
-class DeviceEnvConflict(ValueError):
-    """Two registered devices assign different values to the same env var.
-
-    Subclasses ValueError so cli.main's handler renders it as a clean
-    message rather than a traceback.
-    """
-
-
-def compose_device_config(handles) -> dict:
-    """Merge several devices' env dicts into one.
-
-    Devices are merged in catalog-name order -- ``active_handles`` already
-    sorts, but this is public and callers may pass any iterable, so the sort
-    is what makes the conflict message deterministic rather than a function
-    of entry-point discovery order.
-
-    Keys that several devices set to the *same* value (the thread-affinity
-    vars and PATH) merge silently; only a genuine disagreement is an error.
-    Values are compared as strings because that is what actually reaches the
-    environment (``apply_environment`` stringifies too), so ``1`` and ``"1"``
-    from two devices' ``extra_env`` are the agreement they look like.
-    """
-    merged: dict = {}
-    source: dict = {}
-    for handle in sorted(handles, key=lambda h: h.schema.name):
-        name = handle.schema.name
-        for key, value in build_device_config(handle).items():
-            if value is None:
-                continue  # matches apply_environment, which skips None
-            value = str(value)
-            if key in merged and merged[key] != value:
-                raise DeviceEnvConflict(
-                    f"Devices {source[key]!r} and {name!r} set {key} to "
-                    f"different values, so their environments cannot be "
-                    f"combined:\n"
-                    f"  {source[key]} = {merged[key]}\n"
-                    f"  {name} = {value}\n"
-                    f"{_CHOOSE_HINT}"
-                )
-            if key not in merged:
-                # First writer wins the attribution: a later device that
-                # *agrees* is not part of any subsequent disagreement.
-                merged[key] = value
-                source[key] = name
-    return merged
-
-
-def _drop_other_devices_values(selected, config: dict, env) -> None:
-    """Remove from env each value another installed device would set exactly
-    and the selected device does not, so the selected device's own value (or
-    none) takes its place.
-
-    Such a value was inherited from an ``fdp env``/``fdp run`` for that other
-    device, not chosen by the user, and it would otherwise beat the device
-    the user just selected. That covers keys the selected device does not set
-    (another device's FDP_MDSIP_URL) and the bearer token, when it is the
-    other device's cached ``fdp login`` token. A value no installed device
-    produces is the user's own and is kept, even if it happens to match.
-    """
-    for name in _catalog.names():
-        if name == selected.schema.name:
-            continue
-        other = _catalog[name]
-        for key, value in build_device_config(other).items():
-            if key == "PATH" or value is None:
-                continue
-            if env.get(key) == str(value) and (
-                    key not in config or str(config[key]) != str(value)):
-                del env[key]
-        token_var = auth.bearer_env(other)
-        cached = auth._read_token_file(auth._cache_path(other))
-        if token_var and cached and env.get(token_var) == cached:
-            del env[token_var]
-
-
 def resolve_bearer_token(handle, bearer_token=None) -> "str | None":
     """Resolve a usable bearer token for a device, or None when the device
     declares no bearer auth or nothing usable is found. Delegates to
@@ -306,37 +231,90 @@ def resolve_bearer_token(handle, bearer_token=None) -> "str | None":
     return auth.get_valid_token(handle, explicit=bearer_token)
 
 
-def _apply_tokens(handles, bearer_token, auto_login) -> None:
-    """Resolve and export a bearer token for each device that wants one.
+class NoDefaultDevice(UserWarning):
+    """Several devices are installed and none is the default."""
 
-    Auto-login fires only when exactly one registered device declares bearer
-    auth. With several, we cannot justify choosing whose consent flow to
-    launch, so we emit the env without tokens and say what to run. This keeps
-    today's behavior identical (d3d needs a token, mast does not) and fails
-    toward "no surprise prompt".
 
-    The warning only fires on the non-interactive ``get_valid_token`` path.
-    On the interactive ``ensure_token`` path (single bearer device +
-    auto_login), ``ensure_token`` already warns for itself, so warning again
-    here would double up on the common ``fdp run`` case.
-    """
-    bearers = [h for h in handles if auth.bearer_env(h) is not None]
-    single = len(bearers) == 1
-    interactive = auto_login and single
-    for handle in bearers:
-        if interactive:
-            token = auth.ensure_token(handle, explicit=bearer_token)
-        else:
-            token = auth.get_valid_token(handle, explicit=bearer_token)
-        if token is not None:
-            os.environ[auth.bearer_env(handle)] = token
-            auth.warn_if_expiring(handle, token)
-        elif not interactive and not os.environ.get("FDP_NO_AUTO_LOGIN"):
-            suffix = "" if single else f" --device {handle.schema.name}"
-            warnings.warn(
-                f"No valid bearer token for device "
-                f"'{handle.schema.name}'; run `fdp login{suffix}`."
-            )
+def _without_expired_tokens(env, names, token_vars) -> dict:
+    """A copy of *env* without bearer tokens that decode to expired JWTs,
+    warning for each, so the device falls back to its stored token."""
+    view = dict(env)
+    keys = set(token_vars.values())
+    keys |= {prefix(n) + v for n, v in token_vars.items()}
+    for key in sorted(keys):
+        value = view.get(key)
+        if value and auth._is_expired_jwt(value):
+            warnings.warn(f"${key} is set but its token is expired; ignoring "
+                          "it. Unset it or run `fdp login`.")
+            del view[key]
+    return view
+
+
+def _resolve(env) -> devconfig.Resolution:
+    names = _catalog.names()
+    if not names:
+        raise NoDevicesError(_NO_DEVICES)
+    bases, token_vars = {}, {}
+    for name in names:
+        handle = _catalog[name]
+        bases[name] = device_base(handle)
+        var = auth.bearer_env(handle)
+        if var:
+            token_vars[name] = var
+            stored = auth.stored_token(handle)
+            if stored:
+                bases[name][var] = stored
+    view = _without_expired_tokens(env, names, token_vars)
+    return devconfig.resolve(view, bases, devconfig.file_layers(), token_vars)
+
+
+def _write(res, env) -> None:
+    for name, settings in res.devices.items():
+        p = prefix(name)
+        for var, value in settings.items():
+            env[p + var] = value
+    own = {}
+    if res.default is not None:
+        env[DEFAULT_VAR] = res.default
+        own = res.devices[res.default]
+        for var, value in own.items():
+            env[var] = value
+    for name, settings in res.devices.items():
+        if name == res.default:
+            continue
+        for var, value in settings.items():
+            if var not in own and env.get(var) == value:
+                del env[var]
+    defaults = process_defaults()
+    env["PATH"] = defaults.pop("PATH")
+    for var, value in {**defaults, **res.neutral}.items():
+        env.setdefault(var, value)
+
+
+def _default_token(res, bearer_token, auto_login):
+    """The default device's token after the explicit argument and
+    auto-login; written into ``res``. Returns (handle, token)."""
+    if res.default is None or res.default not in res.token_vars:
+        return None, None
+    handle = _catalog[res.default]
+    var = res.token_vars[res.default]
+    settings = res.devices[res.default]
+    if bearer_token:
+        settings[var] = bearer_token
+    if var not in settings:
+        if auto_login and auth._auto_login_allowed(None):
+            try:
+                auth.login(handle)
+            except auth.AuthError as exc:
+                warnings.warn(f"Automatic login failed: {exc}. "
+                              f"Run `fdp login -D {res.default}`.")
+            stored = auth.stored_token(handle)
+            if stored:
+                settings[var] = stored
+        elif not os.environ.get("FDP_NO_AUTO_LOGIN"):
+            warnings.warn(f"No valid bearer token for device "
+                          f"'{res.default}'; run `fdp login -D {res.default}`.")
+    return handle, settings.get(var)
 
 
 def setup_environment(
@@ -346,22 +324,33 @@ def setup_environment(
     auto_login: bool = False,
     **overrides,
 ) -> None:
-    """Populate os.environ with FDP variables.
+    """Write the FDP environment into ``os.environ``.
 
-    With no device selected, every registered device's environment is
-    composed; a genuine key conflict raises DeviceEnvConflict. Selecting a
-    device (argument, $FDP_DEFAULT_DEVICE, or ~/.fdp/config.toml) narrows to
-    that one, and replaces values inherited from another installed device.
-    Env emission is locator-driven. Mutates os.environ in place and is safe
-    to call repeatedly.
+    Every installed device's settings as ``FDP_DEV_<DEV>_<VAR>``, and the
+    default device's also under their raw names. *device* makes that device
+    the default for this process (``-D``); *overrides* apply to the default
+    device. See docs/superpowers/specs/2026-12-20-fdp-device-config-design.md.
     """
-    handles = active_handles(device)
-    config = compose_device_config(handles)
-    if explicit_device_name(device) is not None:
-        _drop_other_devices_values(handles[0], config, os.environ)
-    apply_environment(config, os.environ)
+    if device is not None:
+        _handle(device)
+        os.environ[DEFAULT_VAR] = device
+    res = _resolve(os.environ)
+    if overrides:
+        if res.default is None:
+            raise ValueError("setup_environment(**overrides) applies them to "
+                             "the default device, and none is set")
+        p = prefix(res.default)
+        for key, value in overrides.items():
+            os.environ[p + key] = str(value)
+        res = _resolve(os.environ)
 
-    for key, value in overrides.items():
-        os.environ[key] = str(value)
-
-    _apply_tokens(handles, bearer_token, auto_login)
+    handle, token = _default_token(res, bearer_token, auto_login)
+    _write(res, os.environ)
+    if token:
+        auth.warn_if_expiring(handle, token)
+    if res.default is None and len(res.devices) > 1:
+        warnings.warn(NoDefaultDevice(
+            f"several devices are installed ({', '.join(res.devices)}) and "
+            "none is the default; reads that name no device will fail. Set "
+            "one in fdp.toml ([device] default = \"...\"), with "
+            "`fdp device use <name>`, or with FDP_DEFAULT_DEVICE."))
