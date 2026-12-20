@@ -85,6 +85,13 @@ def _string(value, source, key) -> str:
         f"{source}: {key} must be a string, integer or boolean")
 
 
+def _key(key, source, table) -> str:
+    if not key or "=" in key or "\0" in key:
+        raise ConfigError(f"{source}: [{table}] has an invalid variable "
+                          f"name {key!r}")
+    return key
+
+
 def _table(data, name, source) -> dict:
     value = data.get(name, {})
     if not isinstance(value, dict):
@@ -112,36 +119,44 @@ def read_layer(path: Path) -> "Layer | None":
             raise ConfigError(
                 f"{path}: [device] default must be a non-empty string")
         layer.default = default
-    layer.env = {k: _string(v, path, f"env.{k}")
+    layer.env = {_key(k, path, "env"): _string(v, path, f"env.{k}")
                  for k, v in _table(data, "env", path).items()}
     for name, table in _table(data, "devices", path).items():
         if not isinstance(table, dict):
             raise ConfigError(f"{path}: [devices.{name}] must be a table")
-        layer.devices[name] = {k: _string(v, path, f"devices.{name}.{k}")
-                               for k, v in table.items()}
+        layer.devices[name] = {
+            _key(k, path, f"devices.{name}"):
+                _string(v, path, f"devices.{name}.{k}")
+            for k, v in table.items()}
     return layer
 
 
-def _git_root(start: Path) -> "Path | None":
+def _exists(path: Path, *, regular=False) -> bool:
+    try:
+        return path.is_file() if regular else path.exists()
+    except OSError:
+        return False
+
+
+def _search_top(start: Path, home: Path) -> Path:
+    """The highest directory searched: the enclosing git repository root, but
+    never above *home* when *start* is under it; else *home*; else *start*."""
+    under_home = start == home or home in start.parents
     for d in (start, *start.parents):
-        if (d / ".git").exists():
+        if _exists(d / ".git") or (under_home and d == home):
             return d
-    return None
+    return start
 
 
 def find_project_file(start: Path, home: Path) -> "Path | None":
-    """The first ``fdp.toml`` walking up from *start*: up to the enclosing git
-    repository root, else up to *home* when *start* is under it, else only
-    *start* itself."""
+    """The first ``fdp.toml`` walking up from *start* to ``_search_top``."""
     start, home = Path(start).resolve(), Path(home).resolve()
-    stop = _git_root(start)
-    if stop is None:
-        stop = home if start == home or home in start.parents else start
+    top = _search_top(start, home)
     for d in (start, *start.parents):
         candidate = d / PROJECT_FILE
-        if candidate.is_file():
+        if _exists(candidate, regular=True):
             return candidate
-        if d == stop:
+        if d == top:
             return None
     return None
 
@@ -154,9 +169,14 @@ def env_file_path(prefix_dir=None) -> Path:
 
 def file_layers(cwd=None, home=None, prefix_dir=None) -> "list[Layer]":
     """Layers 3, 4 and 5, highest priority first; absent files are skipped."""
-    cwd = Path.cwd() if cwd is None else cwd
     home = Path.home() if home is None else home
-    paths = [find_project_file(cwd, home), env_file_path(prefix_dir),
+    if cwd is None:
+        try:
+            cwd = Path.cwd()
+        except OSError:
+            cwd = None
+    project = None if cwd is None else find_project_file(cwd, home)
+    paths = [project, env_file_path(prefix_dir),
              Path(home) / ".fdp" / "config.toml"]
     layers = []
     for path in paths:

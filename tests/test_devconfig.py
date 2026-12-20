@@ -107,6 +107,24 @@ default_tree_path = "pelican://x"
         self.assertIn("devices.cmod.X", str(cm.exception))
         self.assertIn(str(p), str(cm.exception))
 
+    def test_false_becomes_false(self):
+        from fdp.devconfig import read_layer
+        p = _write(self.dir / "fdp.toml", "[env]\nX = false\n")
+        self.assertEqual(read_layer(p).env, {"X": "false"})
+
+    def test_invalid_variable_name_is_an_error(self):
+        from fdp.devconfig import ConfigError, read_layer
+        for text in ('[env]\n"A=B" = 1\n', '[devices.d3d]\n"" = 1\n'):
+            p = _write(self.dir / "fdp.toml", text)
+            with self.assertRaises(ConfigError):
+                read_layer(p)
+
+    def test_non_table_device_entry_is_an_error(self):
+        from fdp.devconfig import ConfigError, read_layer
+        p = _write(self.dir / "fdp.toml", "[devices]\nx = 1\n")
+        with self.assertRaises(ConfigError):
+            read_layer(p)
+
     def test_empty_default_is_an_error(self):
         from fdp.devconfig import ConfigError, read_layer
         p = _write(self.dir / "fdp.toml", '[device]\ndefault = ""\n')
@@ -155,6 +173,23 @@ class TestFindProjectFile(unittest.TestCase):
         found = _write(self.home / "fdp.toml", "")
         self.assertEqual(self.find(self.home / "a" / "b"), found)
 
+    def test_repository_above_home_stops_at_home(self):
+        (self.root / ".git").mkdir()
+        _write(self.root / "fdp.toml", "")
+        (self.home / "a").mkdir()
+        self.assertIsNone(self.find(self.home / "a"))
+
+    def test_dotfiles_repository_at_home(self):
+        (self.home / ".git").mkdir()
+        found = _write(self.home / "fdp.toml", "")
+        (self.home / "a").mkdir()
+        self.assertEqual(self.find(self.home / "a"), found)
+
+    def test_a_directory_named_fdp_toml_is_skipped(self):
+        (self.home / "a" / "fdp.toml").mkdir(parents=True)
+        found = _write(self.home / "fdp.toml", "")
+        self.assertEqual(self.find(self.home / "a"), found)
+
     def test_outside_repo_and_home_only_the_start_directory(self):
         other = self.root / "elsewhere" / "deep"
         other.mkdir(parents=True)
@@ -165,6 +200,15 @@ class TestFindProjectFile(unittest.TestCase):
 
 
 class TestFileLayers(unittest.TestCase):
+    def test_deleted_cwd_skips_the_project_file(self):
+        from unittest import mock
+        from fdp.devconfig import file_layers
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch("pathlib.Path.cwd",
+                           side_effect=FileNotFoundError("gone")):
+            self.assertEqual(file_layers(home=Path(td), prefix_dir=Path(td)),
+                             [])
+
     def test_priority_order_project_env_user(self):
         from fdp.devconfig import file_layers
         with tempfile.TemporaryDirectory() as td:
