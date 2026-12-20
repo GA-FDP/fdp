@@ -118,16 +118,6 @@ def _handle(name: str):
     return _catalog[name]
 
 
-def active_handles(device: str | None = None) -> list:
-    """The explicitly selected device's handle, or every registered
-    device's handle when none is selected, sorted by name."""
-    names = _registered_names()
-    name = explicit_device_name(device)
-    if name is not None:
-        return [_handle(name)]
-    return [_catalog[n] for n in names]
-
-
 # capability -> (predicate, human-readable description)
 CAPABILITIES = {
     "origin": (lambda h: bool(h.schema.origin_server),

@@ -623,11 +623,10 @@ class TestChatQueryEnvironment(unittest.TestCase):
         about the type actually raised there -- and the type is the whole
         point, since the message is identical either way.
 
-        Hermetic despite touching the real code path: active_handles() raises
-        out of _registered_names() before explicit_device_name() consults
-        $FDP_DEFAULT_DEVICE or ~/.fdp/config.toml, and before
-        apply_environment() writes anything. The os.environ assertion below
-        holds that second half in place.
+        Hermetic despite touching the real code path: setup_environment
+        raises NoDevicesError before it reads a config file or writes
+        os.environ. The os.environ assertion below holds the second half in
+        place.
         """
         from fdp import cli
         buf = io.StringIO()

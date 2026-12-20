@@ -226,22 +226,6 @@ class TestCapabilityScoping(CatalogFixture):
         self.assertEqual(
             resolve_for_capability("origin", "d3d").schema.name, "d3d")
 
-    def test_active_handles_returns_all_when_nothing_selected(self):
-        from fdp.devices import active_handles
-        self.assertEqual(
-            sorted(h.schema.name for h in active_handles()), ["d3d", "mast"])
-
-    def test_active_handles_narrows_to_explicit_selection(self):
-        from fdp.devices import active_handles
-        self.assertEqual(
-            [h.schema.name for h in active_handles("mast")], ["mast"])
-
-    def test_active_handles_honors_env_var(self):
-        from fdp.devices import active_handles
-        os.environ["FDP_DEFAULT_DEVICE"] = "mast"
-        self.assertEqual(
-            [h.schema.name for h in active_handles()], ["mast"])
-
     def test_capabilities_entries_are_predicate_description_pairs(self):
         # Task 8 iterates CAPABILITIES.items() and unpacks the value.
         from fdp.devices import CAPABILITIES
@@ -354,11 +338,6 @@ class TestDeterministicOrdering(CatalogFixture):
 
     YAMLS = (("mast", _MAST_YAML), ("devb", _DEVB_YAML), ("d3d", _D3D_YAML))
 
-    def test_active_handles_is_sorted_by_name(self):
-        from fdp.devices import active_handles
-        self.assertEqual([h.schema.name for h in active_handles()],
-                         ["d3d", "devb", "mast"])
-
     def test_candidate_devices_is_sorted_by_name(self):
         from fdp.devices import candidate_devices
         self.assertEqual([h.schema.name for h in candidate_devices("origin")],
@@ -453,12 +432,6 @@ class TestBadDeviceNames(CatalogFixture):
             resolve_for_capability("origin", "nosuch")
         self.assertIn("nosuch", str(ctx.exception))
 
-    def test_unknown_name_via_active_handles_is_equally_clear(self):
-        from fdp.devices import active_handles
-        with self.assertRaises(ValueError) as ctx:
-            active_handles("nosuch")
-        self.assertIn("nosuch", str(ctx.exception))
-
     def test_empty_device_name_is_a_clear_error_not_a_bare_keyerror(self):
         # `fdp -D "" env`: "" is falsy but not None, so it reaches lookup.
         from fdp.devices import _resolve_device_handle
@@ -539,10 +512,10 @@ class TestExplicitDefaultFromConfigFiles(CatalogFixture):
         self.assertEqual(explicit_device_name(), "d3d")
 
     def test_unknown_default_reaches_the_unknown_device_error(self):
-        from fdp.devices import active_handles
+        from fdp.devices import _resolve_device_handle
         self._envfile("nosuch")
         with self.assertRaises(ValueError) as ctx:
-            active_handles()
+            _resolve_device_handle()
         self.assertIn("nosuch", str(ctx.exception))
 
 
@@ -557,10 +530,10 @@ class TestNoDevicesInstalled(CatalogFixture):
 
     YAMLS = ()
 
-    def test_active_handles_says_install_a_device_package(self):
-        from fdp.devices import NoDevicesError, active_handles
+    def test_default_handle_says_install_a_device_package(self):
+        from fdp.devices import NoDevicesError, _resolve_device_handle
         with self.assertRaises(NoDevicesError) as ctx:
-            active_handles()
+            _resolve_device_handle()
         self.assertIn("No tokamak contributors", str(ctx.exception))
 
     def test_explicit_name_still_says_install_a_device_package(self):
