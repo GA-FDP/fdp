@@ -230,5 +230,60 @@ class TestTokens(_EnvBase):
         self.assertFalse(any("'devb'" in m for m in msgs))
 
 
+class TestPythonApi(_EnvBase):
+    def test_configure_default_device(self):
+        import fdp
+        fdp.configure(default_device="devb")
+        self.assertEqual(os.environ["FDP_DEFAULT_DEVICE"], "devb")
+        self.assertEqual(os.environ["default_tree_path"], _DEVB)
+
+    def test_configure_device_settings_win_and_refresh_raw(self):
+        import fdp
+        fdp.configure(default_device="d3d")
+        fdp.configure("d3d", default_tree_path="pelican://mine/~t")
+        self.assertEqual(os.environ["FDP_DEV_D3D_default_tree_path"],
+                         "pelican://mine/~t")
+        self.assertEqual(os.environ["default_tree_path"], "pelican://mine/~t")
+
+    def test_configure_beats_shell(self):
+        import fdp
+        os.environ["FDP_DEV_D3D_default_tree_path"] = "shell"
+        fdp.configure("d3d", default_tree_path="python")
+        self.assertEqual(os.environ["FDP_DEV_D3D_default_tree_path"], "python")
+
+    def test_configure_unknown_device(self):
+        import fdp
+        with self.assertRaises(ValueError):
+            fdp.configure("west", X="1")
+        with self.assertRaises(ValueError):
+            fdp.configure(default_device="west")
+
+    def test_configure_vars_need_a_device(self):
+        import fdp
+        with self.assertRaises(TypeError):
+            fdp.configure(X="1")
+
+    def test_device_settings_changes_nothing(self):
+        import fdp
+        before = dict(os.environ)
+        s = fdp.device_settings("devb")
+        self.assertEqual(s["default_tree_path"], _DEVB)
+        self.assertEqual(dict(os.environ), before)
+
+    def test_device_settings_unknown(self):
+        import fdp
+        with self.assertRaises(ValueError):
+            fdp.device_settings("west")
+
+    def test_default_device(self):
+        import fdp
+        self.assertIsNone(fdp.default_device())
+        self.fdp_toml('[device]\ndefault = "devb"\n')
+        self.assertEqual(fdp.default_device(), "devb")
+        from fdp.environment import default_device_source
+        self.assertEqual(default_device_source(),
+                         ("devb", str(self.cwd / "fdp.toml")))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -19,6 +19,9 @@ Public surface:
 - ``catalog``: Tokamak catalog singleton (fdp_schema.catalogs entry points).
 - ``setup_environment(device=None, bearer_token=None)``: apply FDP env
   vars to ``os.environ`` for the chosen tokamak.
+- ``configure(device=None, *, default_device=None, **vars)``,
+  ``device_settings(name)``, ``default_device()``: device configuration
+  from Python (see docs/superpowers/specs/2026-12-20-fdp-device-config-design.md).
 - ``mds_tree_path(entries)``: MDSplus search path in mdsip-pelican form.
 - ``FdpFileSystem``: origin directory listing used by ``fdp ls``.
 """
@@ -26,7 +29,8 @@ Public surface:
 import os as _os
 
 from .catalog import catalog
-from .environment import setup_environment, apply_environment
+from .environment import (setup_environment, apply_environment, configure,
+                          device_settings, default_device)
 from .filesystem import FdpFileSystem
 from fdp_schema import mds_tree_path
 from . import _version
@@ -52,6 +56,9 @@ __all__ = [
     "catalog",
     "setup_environment",
     "apply_environment",
+    "configure",
+    "device_settings",
+    "default_device",
     "mds_tree_path",
     "FdpFileSystem",
     "main_logo_path",
