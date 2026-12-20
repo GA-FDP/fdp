@@ -345,6 +345,38 @@ class TestCopies(unittest.TestCase):
                          "MINE")
 
 
+class TestRawTokens(unittest.TestCase):
+    NO_STORED = {"d3d": {"default_tree_path": "D3D-TREE"},
+                 "cmod": {"default_tree_path": "CMOD-TREE"}}
+
+    def test_raw_token_reaches_a_default_device_with_no_stored_token(self):
+        r = _resolve({"FDP_DEFAULT_DEVICE": "d3d", "BEARER_TOKEN": "CI"},
+                     bases=self.NO_STORED)
+        self.assertEqual(r.devices["d3d"]["BEARER_TOKEN"], "CI")
+        self.assertNotIn("BEARER_TOKEN", r.devices["cmod"])
+
+    def test_empty_raw_value_is_not_an_override(self):
+        r = _resolve({"FDP_DEFAULT_DEVICE": "d3d", "BEARER_TOKEN": "",
+                      "default_tree_path": ""})
+        self.assertEqual(r.devices["d3d"]["BEARER_TOKEN"], "D3D-TOKEN")
+        self.assertEqual(r.devices["d3d"]["default_tree_path"], "D3D-TREE")
+
+    def test_raw_token_equal_to_another_devices_fdp_dev_token(self):
+        env = {"FDP_DEFAULT_DEVICE": "cmod", "FDP_DEV_D3D_BEARER_TOKEN": "OUT",
+               "BEARER_TOKEN": "OUT"}
+        self.assertEqual(_resolve(env).devices["cmod"]["BEARER_TOKEN"],
+                         "CMOD-TOKEN")
+
+    def test_inputs_are_not_mutated(self):
+        from fdp.devconfig import resolve
+        bases = {"d3d": {"X": "1"}, "cmod": {"X": "2"}}
+        layer = Layer("p", devices={"d3d": {"X": "3"}}, env={"N": "1"})
+        env = {"FDP_DEFAULT_DEVICE": "d3d", "FDP_DEV_D3D_Y": "4"}
+        snapshot = (repr(bases), repr(layer), repr(env))
+        resolve(env, bases, [layer], {})
+        self.assertEqual((repr(bases), repr(layer), repr(env)), snapshot)
+
+
 class TestNeutral(unittest.TestCase):
     def test_env_tables_merge_project_first(self):
         p = Layer("p", env={"A": "p"})
