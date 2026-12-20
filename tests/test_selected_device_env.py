@@ -41,7 +41,9 @@ class _Base(CatalogFixture):
 
     def setUp(self):
         super().setUp()
-        env = mock.patch.dict(os.environ, {"FDP_NO_AUTO_LOGIN": "1"})
+        env = mock.patch.dict(os.environ, {"PATH": os.environ["PATH"],
+                                           "FDP_NO_AUTO_LOGIN": "1"},
+                              clear=True)
         env.start()
         self.addCleanup(env.stop)
         for key in ("default_tree_path", "FDP_STORE_ROOT", "FDP_TEST_LEAK",

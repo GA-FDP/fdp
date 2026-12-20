@@ -73,11 +73,6 @@ class TestUnifiedDeviceResolution(unittest.TestCase):
     resolver and the `fdp ls` origin resolver identically."""
 
     def setUp(self):
-        # Isolate env vars that influence resolution.
-        self._saved = {}
-        for k in ("FDP_DEFAULT_DEVICE",):
-            self._saved[k] = os.environ.pop(k, None)
-
         # Register BOTH d3d and mast contributors.
         eps = [
             _make_catalog_ep("d3d", _D3D_TEST_YAML),
@@ -99,17 +94,27 @@ class TestUnifiedDeviceResolution(unittest.TestCase):
             Path, "home", return_value=self._home)
         self._home_patch.start()
 
+        # A clean environment, cwd and environment file: `fdp run` writes
+        # FDP_DEV_* into os.environ, and a real fdp.toml must not apply.
+        env = mock.patch.dict(os.environ, {"PATH": os.environ["PATH"],
+                                           "HOME": str(self._home)},
+                              clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        old = os.getcwd()
+        os.chdir(self._home)
+        self.addCleanup(os.chdir, old)
+        envfile = mock.patch("fdp.devconfig.env_file_path",
+                             return_value=self._home / "no-env-file.toml")
+        envfile.start()
+        self.addCleanup(envfile.stop)
+
     def tearDown(self):
         self._home_patch.stop()
         self._home_td.cleanup()
         self._cat_patch.stop()
         from fdp.catalog import catalog as _cat
         _cat._cache = None
-        for k, v in self._saved.items():
-            if v is not None:
-                os.environ[k] = v
-            else:
-                os.environ.pop(k, None)
 
     def _write_config(self, device_name):
         (self._home / ".fdp" / "config.toml").write_text(
