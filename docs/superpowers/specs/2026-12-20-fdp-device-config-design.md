@@ -106,6 +106,12 @@ override. It is ignored as layer 2. This is #56's rule, decided from the
 environment alone, and it is what keeps a nested `fdp -D cmod run` inside
 `fdp -D d3d run` from inheriting d3d's tree path, relay URL or token.
 
+Two consequences are accepted. A real override that happens to equal another
+device's value is indistinguishable from a copy and is ignored; where two
+devices share a value, overriding to it changes nothing anyway. And an empty
+raw value is never an override, so an unset CI secret exported as
+`BEARER_TOKEN=""` does not hide the stored login token.
+
 ## 2. What fdp writes, and the CLI
 
 `setup_environment()` (called by `fdp run`, `fdp env` and every command that

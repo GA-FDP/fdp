@@ -249,7 +249,7 @@ def resolve(env, bases, layers, token_vars) -> Resolution:
             eligible.add(token_vars[default])
         for var in eligible:
             raw = env.get(var)
-            if raw is None or any(o.get(var) == raw for o in others):
+            if not raw or any(o.get(var) == raw for o in others):
                 continue
             own[var] = raw
         own.update(dev_env[default])
