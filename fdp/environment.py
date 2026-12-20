@@ -255,24 +255,31 @@ def compose_device_config(handles) -> dict:
 
 
 def _drop_other_devices_values(selected, config: dict, env) -> None:
-    """Remove from env any value the selected device sets differently and
-    another installed device would set exactly, so apply_environment
-    replaces it.
+    """Remove from env each value another installed device would set exactly
+    and the selected device does not, so the selected device's own value (or
+    none) takes its place.
 
     Such a value was inherited from an ``fdp env``/``fdp run`` for that other
-    device, not chosen by the user; left alone, it beats the device the user
-    just selected. A value no installed device produces is the user's own
-    and is kept.
+    device, not chosen by the user, and it would otherwise beat the device
+    the user just selected. That covers keys the selected device does not set
+    (another device's FDP_MDSIP_URL) and the bearer token, when it is the
+    other device's cached ``fdp login`` token. A value no installed device
+    produces is the user's own and is kept, even if it happens to match.
     """
-    others = [_catalog[n] for n in _catalog.names()
-              if n != selected.schema.name]
-    for other in others:
+    for name in _catalog.names():
+        if name == selected.schema.name:
+            continue
+        other = _catalog[name]
         for key, value in build_device_config(other).items():
-            if key == "PATH" or value is None or key not in config:
+            if key == "PATH" or value is None:
                 continue
-            current = env.get(key)
-            if current == str(value) and current != str(config[key]):
+            if env.get(key) == str(value) and (
+                    key not in config or str(config[key]) != str(value)):
                 del env[key]
+        token_var = auth.bearer_env(other)
+        cached = auth._read_token_file(auth._cache_path(other))
+        if token_var and cached and env.get(token_var) == cached:
+            del env[token_var]
 
 
 def resolve_bearer_token(handle, bearer_token=None) -> "str | None":
