@@ -91,7 +91,11 @@ letter, digit or underscore replaced by `_`: `cmod` gives `FDP_DEV_CMOD_`.
 Reading `FDP_DEV_*` back, fdp matches installed device names longest first, so
 a name containing `_` parses unambiguously. `FDP_DEV_*` variables and
 `[devices.x]` tables for devices that are not installed are ignored: shells
-and config files are shared across environments.
+and config files are shared across environments. Two installed names that
+map to the same prefix (`c-mod`, `c_mod`) are an error. A name that is a
+prefix of an uninstalled one (`c` and `c_mod`) reads the other's variables as
+its own (`FDP_DEV_C_MOD_X` as `c`'s `MOD_X`); that only adds an unused
+variable, so it is accepted.
 
 ### Copies
 

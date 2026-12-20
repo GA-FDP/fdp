@@ -39,6 +39,12 @@ class TestParseDevEnv(unittest.TestCase):
         self.assertEqual(parse_dev_env({"FDP_DEV_WEST_X": "1"}, ["d3d"]),
                          {"d3d": {}})
 
+    def test_names_with_the_same_prefix_are_an_error(self):
+        from fdp.devconfig import ConfigError, parse_dev_env
+        with self.assertRaises(ConfigError) as cm:
+            parse_dev_env({}, ["c-mod", "c_mod"])
+        self.assertIn("FDP_DEV_C_MOD_", str(cm.exception))
+
     def test_bare_prefix_is_ignored(self):
         from fdp.devconfig import parse_dev_env
         self.assertEqual(parse_dev_env({"FDP_DEV_D3D_": "1"}, ["d3d"]),

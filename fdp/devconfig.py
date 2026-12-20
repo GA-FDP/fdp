@@ -41,7 +41,15 @@ def parse_dev_env(env, names) -> "dict[str, dict[str, str]]":
 
     Installed names are matched longest prefix first, so a device whose name
     contains ``_`` parses unambiguously. Other devices' keys are ignored.
+    Two installed names with the same prefix are a ConfigError.
     """
+    names = list(names)
+    by_prefix = {}
+    for name in names:
+        other = by_prefix.setdefault(prefix(name), name)
+        if other != name:
+            raise ConfigError(f"devices {other!r} and {name!r} both map to "
+                              f"{prefix(name)}*; rename one")
     ordered = sorted(names, key=lambda n: len(prefix(n)), reverse=True)
     out = {name: {} for name in names}
     for key, value in env.items():
