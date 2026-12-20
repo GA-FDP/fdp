@@ -14,10 +14,10 @@
 
 """FDP environment configuration.
 
-Two halves: a *generic* config (CA bundle, thread-affinity vars,
-TDSVER, etc.) that applies regardless of tokamak; and a *tokamak* config
-(MDSplus tree paths, PTData index, etc.) from the catalog. Merged into
-``os.environ`` by ``setup_environment``.
+``setup_environment`` writes every installed device's settings into
+``os.environ`` as ``FDP_DEV_<DEV>_<VAR>``, and the default device's also
+under their raw names. See
+docs/superpowers/specs/2026-12-20-fdp-device-config-design.md.
 """
 
 import os
@@ -110,9 +110,8 @@ def _device_plumbing(handle) -> dict:
 
 
 def _generic_config(handle=None) -> dict:
-    """Process defaults plus locator-derived settings, as one dict. Kept for
-    ``build_device_config``; the CA bundle only for Pelican devices, as
-    before."""
+    """Process defaults plus locator-derived settings, as one dict, for
+    ``build_device_config``; the CA bundle only for Pelican devices."""
     config = process_defaults()
     if not _has_pelican_transport(handle):
         del config["X509_CERT_FILE"]
@@ -199,15 +198,9 @@ def _tokamak_env(handle) -> dict[str, str]:
 def apply_environment(config: dict, env: dict) -> None:
     """Apply config to env, preserving existing values except PATH.
 
-    PATH is overwritten unconditionally because config["PATH"] is built
-    by prepending env's bin/ to the existing PATH at config-build time;
-    we must always write it through to honor that prepending.
-
-    Note: ``setdefault`` semantics mean this never *clears* a key already in
-    ``env``. FDP assumes one device per process (one device package per pixi
-    env); switching devices within a single process would leave the prior
-    device's vars (e.g. ``MAST_*`` vs ``PTDATA_*``) stale. That is not a
-    supported workflow.
+    Kept for released toksearch_d3d builds, which call it at import time;
+    ``setup_environment`` and ``fdp env`` do not use it. It writes raw names
+    only and never clears a key, so it knows nothing of ``FDP_DEV_*``.
     """
     if "PATH" in config:
         env["PATH"] = config["PATH"]
@@ -218,19 +211,20 @@ def apply_environment(config: dict, env: dict) -> None:
 
 
 def build_device_config(handle) -> dict:
-    """Assemble the full env-var dict for a resolved device handle:
-    generic (locator-gated) config merged with the tokamak's catalog env.
-    Shared by setup_environment() and the `fdp env` CLI so the printed env
-    and the in-process env never drift."""
+    """One device's raw settings plus fdp's process defaults, as one dict.
+
+    Kept for released toksearch_d3d builds, which call it at import time;
+    ``setup_environment`` and ``fdp env`` do not use it."""
     config = _generic_config(handle)
     config.update(_tokamak_env(handle))
     return config
 
 
 def resolve_bearer_token(handle, bearer_token=None) -> "str | None":
-    """Resolve a usable bearer token for a device, or None when the device
-    declares no bearer auth or nothing usable is found. Delegates to
-    fdp.auth; never triggers an interactive flow."""
+    """A usable bearer token for a device, or None. Never interactive.
+
+    Kept for toksearch_d3d's staging-0.20.0 tag and user scripts that import
+    it; ``setup_environment`` resolves tokens itself."""
     return auth.get_valid_token(handle, explicit=bearer_token)
 
 
