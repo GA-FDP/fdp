@@ -57,32 +57,74 @@ publish a new version; unchanged files are not uploaded again. Like every share 
 permanent and readable by every DIII-D member. `--tag paper-v1` gives a version a name that
 `fdp clone <login>/NAME/paper-v1` accepts.
 
-## Devices
+## Devices and configuration
 
 `fdp` discovers devices (tokamaks) from installed packages: `toksearch_d3d`
-contributes `d3d`, `toksearch_mast` contributes `mast`.
+contributes `d3d`, `toksearch_mast` contributes `mast`. `fdp device list`
+shows each installed device and its capabilities.
 
-Most commands need no device selection:
+Every installed device's settings are in the environment as
+`FDP_DEV_<DEVICE>_<VAR>` (for example `FDP_DEV_CMOD_default_tree_path`). The
+**default device** also gets its settings under the raw names MDSplus and
+PTData read (`default_tree_path`, `BEARER_TOKEN`, ...). Code that names no
+device uses the default device. Each device's bearer token is
+`FDP_DEV_<DEVICE>_BEARER_TOKEN`.
 
-- `fdp env` / `fdp run` / `fdp chat` / `fdp query` compose the environments of
-  **all** installed devices. Their variables are disjoint, so the union is
-  well-defined. If two devices ever set the same variable to different values,
-  `fdp` reports the conflicting variable and asks you to choose. `chat` and
-  `query` differ in one way: with no device installed at all they warn and
-  carry on, since an LLM session that never fetches shot data is still useful.
-- `fdp ls` uses the device that has an origin server.
-- `fdp login` / `fdp logout` use the device that requires a bearer token.
-
-To choose explicitly, in increasing order of persistence:
+The default device is `FDP_DEFAULT_DEVICE`, then `[device] default` from the
+config files below, then the only installed device. With several devices
+installed and none chosen, there is no default: `fdp` warns and exports no raw
+device variables.
 
 ```bash
-fdp --device d3d ls /fdp-d3d/archives   # one invocation (also: fdp ls -D d3d)
+fdp -D d3d run python script.py     # one command
 export FDP_DEFAULT_DEVICE=d3d       # one shell
 fdp device use d3d                  # recorded in ~/.fdp/config.toml
 fdp device use --clear              # undo
 ```
 
-`fdp device list` shows each installed device and its capabilities.
+Settings resolve per variable, highest priority first:
+
+1. `fdp.configure(...)` from Python, or `FDP_DEV_*` / `FDP_DEFAULT_DEVICE` in the shell
+2. raw variables in the shell (the default device only)
+3. `fdp.toml`, the first found walking up from the current directory to the
+   repository root (or `$HOME`)
+4. `<env>/etc/fdp/config.toml`, the environment file
+5. `~/.fdp/config.toml`
+6. the device's catalog
+
+```toml
+[device]
+default = "d3d"
+
+[env]                 # device-neutral, exported as written
+OMP_NUM_THREADS = "4"
+
+[devices.cmod]        # one device's settings
+default_tree_path = "pelican://..."
+```
+
+From Python:
+
+```python
+import fdp
+fdp.configure("cmod", default_tree_path="pelican://...")
+fdp.configure(default_device="cmod")
+fdp.device_settings("cmod")     # resolved settings, changes nothing
+fdp.default_device()
+```
+
+**Changing a setting inside `fdp run`.** An `fdp run` shell already holds
+every device's `FDP_DEV_<DEVICE>_<VAR>`, and those outrank raw variables. So
+editing a raw name there (`export BEARER_TOKEN=...`, a new `MDS_PATH`) is
+reverted the next time fdp sets up the environment: a nested `fdp run`, or a
+script that calls `setup_environment`. Set `FDP_DEV_<DEVICE>_<VAR>` instead,
+or call `fdp.configure` from Python.
+
+Commands that act on one device pick it by capability when no default is set:
+`fdp ls` uses the device with an origin server, `fdp login` / `fdp logout` the
+device that requires a bearer token. `fdp chat` and `fdp query` warn and carry
+on when no device is installed, since an LLM session that never fetches shot
+data is still useful.
 
 ## AI assistant
 

@@ -31,16 +31,15 @@ from . import auth
 from .catalog import catalog as _catalog
 from .config import read_default_device
 
-# Per-invocation remedy first. The persistent remedies are labeled because
-# they are global: an explicit selection narrows active_handles() to one
-# device, so setting a default to unstick `fdp ls` would silently stop
-# `fdp env`/`fdp run` from composing every installed device. See spec D7.
+# Per-invocation remedy first, then the persistent ones. A default device
+# only decides which device gets the raw variable names; every installed
+# device's settings are still exported as FDP_DEV_<DEV>_*. See spec section 2.
 _CHOOSE_HINT = (
     "Choose one for this command with `fdp --device <name> ...`.\n"
-    "To make a device permanent for ALL commands (this also stops "
-    "`fdp env`/`fdp run` from combining every installed device):\n"
-    "  export FDP_DEFAULT_DEVICE=<name>\n"
-    "  fdp device use <name>   # records it in ~/.fdp/config.toml"
+    "To make a device the default:\n"
+    "  [device] default = \"<name>\"      # in fdp.toml, for one project\n"
+    "  fdp device use <name>             # records it in ~/.fdp/config.toml\n"
+    "  export FDP_DEFAULT_DEVICE=<name>  # one shell"
 )
 
 _NO_DEVICES = (
@@ -109,12 +108,8 @@ def _handle(name: str):
 
 
 def active_handles(device: str | None = None) -> list:
-    """Handles whose environments should be composed, sorted by name.
-
-    An explicit selection narrows to that one device. Otherwise *every*
-    registered device contributes, and the env-assembly layer decides whether
-    they actually conflict -- rather than assuming they do.
-    """
+    """The explicitly selected device's handle, or every registered
+    device's handle when none is selected, sorted by name."""
     names = _registered_names()
     name = explicit_device_name(device)
     if name is not None:

@@ -543,14 +543,16 @@ def _add_device_arg(parser, top_level: bool = False) -> None:
     the top-level value. That is what makes both positions work.
     """
     default = None if top_level else argparse.SUPPRESS
-    # The "compose all" note only makes sense at the top level; on a subparser
+    # The FDP_DEV_* note only makes sense at the top level; on a subparser
     # like `ls`/`login` the flag scopes to a single device, so appending it
     # there (via the shared helper) would mislead. Keep it top-level only.
     help_text = ("Device (tokamak) to use for this command. Defaults to "
-                 "$FDP_DEFAULT_DEVICE, then ~/.fdp/config.toml [device].default.")
+                 "$FDP_DEFAULT_DEVICE, then [device] default in fdp.toml, "
+                 "<env>/etc/fdp/config.toml or ~/.fdp/config.toml.")
     if top_level:
-        help_text += (" Commands that do not need a single device compose "
-                      "all of them.")
+        help_text += (" For env/run it makes that device the default; every "
+                      "installed device's settings are still exported as "
+                      "FDP_DEV_<DEV>_*.")
     parser.add_argument(
         "--device", "-D", dest="device", default=default, help=help_text)
     parser.add_argument(

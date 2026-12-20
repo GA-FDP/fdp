@@ -112,6 +112,14 @@ devices share a value, overriding to it changes nothing anyway. And an empty
 raw value is never an override, so an unset CI secret exported as
 `BEARER_TOKEN=""` does not hide the stored login token.
 
+A third consequence follows from layer 1 outranking layer 2, and is accepted
+and documented rather than changed. An `fdp run` shell inherits every
+device's `FDP_DEV_<DEV>_<VAR>`, so editing a raw name there (`export
+BEARER_TOKEN=...`, a new `MDS_PATH`) is reverted the next time fdp sets up the
+environment: a nested `fdp run`, or a script that calls `setup_environment`.
+To change a setting inside an `fdp run` shell, set `FDP_DEV_<DEV>_<VAR>` or
+call `fdp.configure` from Python.
+
 ## 2. What fdp writes, and the CLI
 
 `setup_environment()` (called by `fdp run`, `fdp env` and every command that
