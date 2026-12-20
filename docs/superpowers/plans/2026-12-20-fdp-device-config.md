@@ -1750,7 +1750,7 @@ Expected: `OK (skipped=1)`; the count is the Task 0 baseline minus the deleted c
 - [ ] **Step 2: Build a scratch environment** (outside the repo, on the project filesystem, not /tmp)
 
 ```bash
-S=/fusion/projects/dt/sammuli/fdp_dev/scratch/p1-env && mkdir -p $S && cd $S
+S=$PWD/../fdp-p1-env && mkdir -p $S && cd $S
 cat > pixi.toml <<'EOF'
 [workspace]
 name = "p1-env"
