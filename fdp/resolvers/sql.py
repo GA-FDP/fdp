@@ -25,7 +25,7 @@ class SqlResolver:
             )
         if self.model.tdsver:
             # setdefault preserves a user-provided TDSVER if already set
-            # (e.g., by fdp's _generic_config).
+            # (e.g., by fdp's _device_plumbing).
             os.environ.setdefault("TDSVER", self.model.tdsver)
         if password is None:
             username, password = self._read_credential()
