@@ -142,6 +142,25 @@ def _read_token_file(path) -> "str | None":
     return tok or None
 
 
+def stored_token(handle) -> "str | None":
+    """The device's usable stored token: its `fdp login` cache, then
+    ~/.fdp/token. Never reads the environment."""
+    if bearer_env(handle) is None:
+        return None
+    cached = _read_token_file(_cache_path(handle))
+    if cached and _is_unexpired(cached):
+        return cached
+    legacy_path = Path.home() / ".fdp" / "token"
+    legacy = _read_token_file(legacy_path)
+    if legacy:
+        if _is_unexpired(legacy):
+            return legacy
+        warnings.warn(
+            f"{legacy_path} exists but is expired or not a valid JWT; "
+            "run `fdp login` to refresh.")
+    return None
+
+
 def get_valid_token(handle, explicit=None) -> "str | None":
     """First usable token by precedence, or None. Never interactive.
 
@@ -167,18 +186,7 @@ def get_valid_token(handle, explicit=None) -> "str | None":
                 "or run `fdp login` to use a fresh token.")
         else:
             return env_tok
-    cached = _read_token_file(_cache_path(handle))
-    if cached and _is_unexpired(cached):
-        return cached
-    legacy_path = Path.home() / ".fdp" / "token"
-    legacy = _read_token_file(legacy_path)
-    if legacy:
-        if _is_unexpired(legacy):
-            return legacy
-        warnings.warn(
-            f"{legacy_path} exists but is expired or not a valid JWT; "
-            "run `fdp login` to refresh.")
-    return None
+    return stored_token(handle)
 
 
 class AuthError(Exception):

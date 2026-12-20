@@ -985,3 +985,32 @@ class TestEnsureToken(unittest.TestCase):
             with self.assertWarns(UserWarning):
                 out = auth.ensure_token(_bearer_handle(), interactive=True)
         self.assertIsNone(out)
+
+
+class TestStoredToken(unittest.TestCase):
+    """stored_token: the login cache, then ~/.fdp/token; never the env."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.home = Path(self._td.name)
+        (self.home / ".fdp" / "cache").mkdir(parents=True)
+        p = mock.patch.object(Path, "home", return_value=self.home)
+        p.start()
+        self.addCleanup(p.stop)
+        e = mock.patch.dict(os.environ, {"BEARER_TOKEN": _make_jwt(3600)})
+        e.start()
+        self.addCleanup(e.stop)
+        self.handle = _bearer_handle("d3d")
+
+    def test_ignores_the_environment(self):
+        from fdp.auth import stored_token
+        self.assertIsNone(stored_token(self.handle))
+
+    def test_cache_then_legacy(self):
+        from fdp.auth import stored_token
+        legacy, cached = _make_jwt(7200), _make_jwt(7201)
+        (self.home / ".fdp" / "token").write_text(legacy)
+        self.assertEqual(stored_token(self.handle), legacy)
+        (self.home / ".fdp" / "cache" / "d3d.token").write_text(cached)
+        self.assertEqual(stored_token(self.handle), cached)
