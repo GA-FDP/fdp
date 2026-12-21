@@ -357,7 +357,7 @@ class TestPythonApi(_EnvBase):
         self.assertEqual(fdp.default_device(), "devb")
         from fdp.environment import default_device_source
         self.assertEqual(default_device_source(),
-                         ("devb", str(self.cwd / "fdp.toml")))
+                         ("devb", str(self.cwd.resolve() / "fdp.toml")))
 
 
 class TestCliEnvDiff(_EnvBase):
