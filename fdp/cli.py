@@ -56,9 +56,13 @@ def do_env(args) -> None:
     except (ValueError, KeyError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
-    catalog_mod.apply_flag(os.environ, getattr(args, "catalog", None))
+    requested = getattr(args, "catalog", None)
+    catalog_mod.apply_flag(os.environ, requested)
+    # An explicit --catalog is printed even when the caller already has
+    # that pin exported, or the user cannot see what they asked for.
+    forced = {catalog_mod.VAR} if requested else set()
     for key in sorted(os.environ):
-        if before.get(key) != os.environ[key]:
+        if key in forced or before.get(key) != os.environ[key]:
             print(f"export {key}={shlex.quote(os.environ[key])}")
     for key in sorted(before):
         if key not in os.environ:

@@ -396,6 +396,30 @@ class TestCliEnvDiff(_EnvBase):
         lines = self.run_cli("-D", "mast", "env")
         self.assertIn("unset default_tree_path", lines)
 
+    def test_explicit_catalog_is_printed_even_when_unchanged(self):
+        stamp = "catalog_20260907T232802Z"
+        os.environ["FDP_STORE_CATALOG"] = stamp
+        lines = self.run_cli("-D", "d3d", "env", "--catalog", stamp)
+        self.assertEqual(
+            [l for l in lines if "FDP_STORE_CATALOG" in l],
+            [f"export FDP_STORE_CATALOG={stamp}"])
+
+    def test_catalog_latest_prints_the_stamp_even_when_unchanged(self):
+        stamp = "catalog_20260907T232802Z"
+        os.environ["FDP_STORE_CATALOG"] = stamp
+        os.environ["FDP_STORE_ROOT"] = "pelican://example.org:443/fdp-d3d"
+        with mock.patch("fdp.catalog_pin._newest", return_value=stamp):
+            lines = self.run_cli("-D", "d3d", "env", "--catalog", "latest")
+        self.assertEqual(
+            [l for l in lines if "FDP_STORE_CATALOG" in l],
+            [f"export FDP_STORE_CATALOG={stamp}"])
+        self.assertFalse(any("latest" in l for l in lines), lines)
+
+    def test_unchanged_catalog_without_the_flag_is_not_printed(self):
+        os.environ["FDP_STORE_CATALOG"] = "catalog_20260907T232802Z"
+        lines = self.run_cli("-D", "d3d", "env")
+        self.assertFalse(any("FDP_STORE_CATALOG" in l for l in lines), lines)
+
     def test_device_use_overrides_an_environment_file_default(self):
         from fdp.devices import explicit_device_name
         self.env_file('[device]\ndefault = "devb"\n')
