@@ -171,7 +171,9 @@ def env_file_path(prefix_dir=None) -> Path:
 
 
 def file_layers(cwd=None, home=None, prefix_dir=None) -> "list[Layer]":
-    """Layers 3, 4 and 5, highest priority first; absent files are skipped."""
+    """The file layers, highest priority first: the project ``fdp.toml``,
+    ``~/.fdp/config.toml``, then the environment file. Absent files are
+    skipped."""
     home = Path.home() if home is None else home
     if cwd is None:
         try:
@@ -179,8 +181,8 @@ def file_layers(cwd=None, home=None, prefix_dir=None) -> "list[Layer]":
         except OSError:
             cwd = None
     project = None if cwd is None else find_project_file(cwd, home)
-    paths = [project, env_file_path(prefix_dir),
-             Path(home) / ".fdp" / "config.toml"]
+    paths = [project, Path(home) / ".fdp" / "config.toml",
+             env_file_path(prefix_dir)]
     layers = []
     for path in paths:
         if path is not None:

@@ -61,8 +61,9 @@ class _EnvBase(CatalogFixture):
         old = os.getcwd()
         os.chdir(self.cwd)
         self.addCleanup(os.chdir, old)
+        self.env_toml = self._home / "env" / "etc" / "fdp" / "config.toml"
         envfile = mock.patch("fdp.devconfig.env_file_path",
-                             return_value=self._home / "no-env-file.toml")
+                             return_value=self.env_toml)
         envfile.start()
         self.addCleanup(envfile.stop)
         w = warnings.catch_warnings(record=True)
@@ -76,6 +77,15 @@ class _EnvBase(CatalogFixture):
 
     def fdp_toml(self, text):
         (self.cwd / "fdp.toml").write_text(text)
+
+    def env_file(self, text):
+        self.env_toml.parent.mkdir(parents=True, exist_ok=True)
+        self.env_toml.write_text(text)
+
+    def user_file(self, text):
+        path = self._home / ".fdp" / "config.toml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
 
 
 class TestWritesEveryDevice(_EnvBase):
@@ -136,6 +146,39 @@ class TestWritesEveryDevice(_EnvBase):
         self.fdp_toml("[device\n")
         with self.assertRaises(ConfigError):
             self.setup("d3d")
+
+
+class TestFileLayerOrder(_EnvBase):
+    """fdp.toml > ~/.fdp/config.toml > the environment file."""
+
+    def test_user_file_default_beats_environment_file(self):
+        self.env_file('[device]\ndefault = "d3d"\n')
+        self.user_file('[device]\ndefault = "devb"\n')
+        self.setup()
+        self.assertEqual(os.environ["FDP_DEFAULT_DEVICE"], "devb")
+
+    def test_user_file_device_table_beats_environment_file(self):
+        self.env_file('[devices.d3d]\ndefault_tree_path = "ENV"\n')
+        self.user_file('[devices.d3d]\ndefault_tree_path = "USER"\n')
+        self.setup("d3d")
+        self.assertEqual(os.environ["FDP_DEV_D3D_default_tree_path"], "USER")
+
+    def test_environment_file_applies_when_the_user_file_is_silent(self):
+        self.env_file('[device]\ndefault = "d3d"\n'
+                      '[devices.d3d]\ndefault_tree_path = "ENV"\n')
+        self.user_file('[devices.devb]\ndefault_tree_path = "USER"\n')
+        self.setup()
+        self.assertEqual(os.environ["FDP_DEFAULT_DEVICE"], "d3d")
+        self.assertEqual(os.environ["default_tree_path"], "ENV")
+
+    def test_project_file_beats_user_file(self):
+        self.user_file('[device]\ndefault = "devb"\n'
+                       '[devices.d3d]\ndefault_tree_path = "USER"\n')
+        self.fdp_toml('[device]\ndefault = "d3d"\n'
+                      '[devices.d3d]\ndefault_tree_path = "PROJ"\n')
+        self.setup()
+        self.assertEqual(os.environ["FDP_DEFAULT_DEVICE"], "d3d")
+        self.assertEqual(os.environ["default_tree_path"], "PROJ")
 
 
 class TestNestedRuns(_EnvBase):
@@ -352,6 +395,13 @@ class TestCliEnvDiff(_EnvBase):
         os.environ.pop("FDP_DEFAULT_DEVICE")
         lines = self.run_cli("-D", "mast", "env")
         self.assertIn("unset default_tree_path", lines)
+
+    def test_device_use_overrides_an_environment_file_default(self):
+        from fdp.devices import explicit_device_name
+        self.env_file('[device]\ndefault = "devb"\n')
+        lines = self.run_cli("device", "use", "d3d")
+        self.assertFalse(any("overrides" in l for l in lines), lines)
+        self.assertEqual(explicit_device_name(), "d3d")
 
     def test_device_use_notes_an_overriding_project_file(self):
         self.fdp_toml('[device]\ndefault = "devb"\n')

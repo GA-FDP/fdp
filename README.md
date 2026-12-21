@@ -88,8 +88,8 @@ Settings resolve per variable, highest priority first:
 2. raw variables in the shell (the default device only)
 3. `fdp.toml`, the first found walking up from the current directory to the
    repository root (or `$HOME`)
-4. `<env>/etc/fdp/config.toml`, the environment file
-5. `~/.fdp/config.toml`
+4. `~/.fdp/config.toml`
+5. `<env>/etc/fdp/config.toml`, the environment file
 6. the device's catalog
 
 ```toml

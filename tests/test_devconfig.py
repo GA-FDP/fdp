@@ -230,7 +230,7 @@ class TestFileLayers(unittest.TestCase):
             self.assertEqual(file_layers(home=Path(td), prefix_dir=Path(td)),
                              [])
 
-    def test_priority_order_project_env_user(self):
+    def test_priority_order_project_user_env(self):
         from fdp.devconfig import file_layers
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()
@@ -244,7 +244,7 @@ class TestFileLayers(unittest.TestCase):
                        '[device]\ndefault = "c"\n')
             layers = file_layers(cwd=project, home=home,
                                  prefix_dir=prefix_dir)
-        self.assertEqual([l.source for l in layers], [str(p), str(e), str(u)])
+        self.assertEqual([l.source for l in layers], [str(p), str(u), str(e)])
 
 
 BASES = {
@@ -269,9 +269,9 @@ class TestDefaultDevice(unittest.TestCase):
                          ("cmod", "FDP_DEFAULT_DEVICE"))
 
     def test_first_file_layer_with_a_default(self):
-        r = _resolve(layers=[Layer("p"), Layer("e", default="d3d"),
-                             Layer("u", default="cmod")])
-        self.assertEqual((r.default, r.default_source), ("d3d", "e"))
+        r = _resolve(layers=[Layer("p"), Layer("u", default="d3d"),
+                             Layer("e", default="cmod")])
+        self.assertEqual((r.default, r.default_source), ("d3d", "u"))
 
     def test_sole_device_is_the_default(self):
         r = _resolve(bases={"d3d": BASES["d3d"]})
@@ -300,19 +300,19 @@ class TestPrecedence(unittest.TestCase):
     def test_catalog_alone(self):
         self.assertEqual(self.value(), "D3D-TREE")
 
-    def test_user_file_beats_catalog(self):
-        u = Layer("u", devices={"d3d": {"default_tree_path": "U"}})
-        self.assertEqual(self.value(layers=[u]), "U")
-
-    def test_env_file_beats_user_file(self):
+    def test_env_file_beats_catalog(self):
         e = Layer("e", devices={"d3d": {"default_tree_path": "E"}})
-        u = Layer("u", devices={"d3d": {"default_tree_path": "U"}})
-        self.assertEqual(self.value(layers=[e, u]), "E")
+        self.assertEqual(self.value(layers=[e]), "E")
 
-    def test_project_beats_env_file(self):
+    def test_user_file_beats_env_file(self):
+        u = Layer("u", devices={"d3d": {"default_tree_path": "U"}})
+        e = Layer("e", devices={"d3d": {"default_tree_path": "E"}})
+        self.assertEqual(self.value(layers=[u, e]), "U")
+
+    def test_project_beats_user_file(self):
         p = Layer("p", devices={"d3d": {"default_tree_path": "P"}})
-        e = Layer("e", devices={"d3d": {"default_tree_path": "E"}})
-        self.assertEqual(self.value(layers=[p, e]), "P")
+        u = Layer("u", devices={"d3d": {"default_tree_path": "U"}})
+        self.assertEqual(self.value(layers=[p, u]), "P")
 
     def test_raw_shell_beats_project(self):
         p = Layer("p", devices={"d3d": {"default_tree_path": "P"}})

@@ -44,9 +44,13 @@ Layers, highest priority first:
 | 1 | `os.environ` `FDP_DEV_<DEV>_<VAR>` and `FDP_DEFAULT_DEVICE`, set from Python (`fdp.configure`) or the shell | per device |
 | 2 | Raw variables in the shell (`BEARER_TOKEN`, `default_tree_path`, ...) | the default device only; see "Copies" |
 | 3 | `fdp.toml`: the first found walking up from the current directory, stopping at the enclosing git repository root, or at `$HOME` outside a repository; outside both, only the current directory | any |
-| 4 | The environment file `<prefix>/etc/fdp/config.toml`, where `<prefix>` is the running Python's environment (`sys.prefix`, which is `$CONDA_PREFIX` when it is activated) | any |
-| 5 | `~/.fdp/config.toml` | any |
+| 4 | `~/.fdp/config.toml` | any |
+| 5 | The environment file `<prefix>/etc/fdp/config.toml`, where `<prefix>` is the running Python's environment (`sys.prefix`, which is `$CONDA_PREFIX` when it is activated) | any |
 | 6 | The device's catalog entry (locators and `extra_env`) | per device |
+
+The environment file is the installer's baseline, so the user's own choice
+(`fdp device use`, which writes `~/.fdp/config.toml`) overrides it, and a
+project pins its device with `fdp.toml` above both.
 
 Beneath all layers sit fdp's own process defaults (the environment's `bin/`
 prepended to `PATH`, the thread-count variables, the CA bundle). They are
@@ -80,8 +84,8 @@ below. `[env]` tables merge the same way.
 
 ### Default device
 
-`FDP_DEFAULT_DEVICE`, then `[device] default` in layers 3, 4 and 5, in that
-order. If none sets it and exactly one device is installed, that device. If
+`FDP_DEFAULT_DEVICE`, then `[device] default` in layers 3, 4 and 5
+(`fdp.toml`, `~/.fdp/config.toml`, the environment file), in that order. If none sets it and exactly one device is installed, that device. If
 none sets it and several are installed, there is no default (section 2 says
 what happens).
 
@@ -167,8 +171,9 @@ CLI:
   `fdp catalog` and `fdp ls` keep building it: they act on the default device
   (or `-D`), and building can no longer fail on a conflict. `ls` and `login`
   keep their capability rules for choosing a device.
-- `fdp device use <dev>` keeps writing `~/.fdp/config.toml`. When a higher
-  layer overrides it, it says which (file path or `FDP_DEFAULT_DEVICE`).
+- `fdp device use <dev>` keeps writing `~/.fdp/config.toml`, which outranks
+  the environment file. When a higher layer overrides it, it says which (an
+  `fdp.toml` path or `FDP_DEFAULT_DEVICE`).
 - Removed: `compose_device_config`, `DeviceEnvConflict` and the "cannot be
   combined" error. `_drop_other_devices_values` from #56 is replaced by the
   copy rule.
