@@ -548,7 +548,7 @@ def _add_device_arg(parser, top_level: bool = False) -> None:
     # there (via the shared helper) would mislead. Keep it top-level only.
     help_text = ("Device (tokamak) to use for this command. Defaults to "
                  "$FDP_DEFAULT_DEVICE, then [device] default in fdp.toml, "
-                 "<env>/etc/fdp/config.toml or ~/.fdp/config.toml.")
+                 "~/.fdp/config.toml or <env>/etc/fdp/config.toml.")
     if top_level:
         help_text += (" For env/run it makes that device the default; every "
                       "installed device's settings are still exported as "

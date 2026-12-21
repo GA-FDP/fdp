@@ -67,8 +67,8 @@ def _listed(names) -> str:
 def explicit_device_name(device: str | None = None) -> str | None:
     """The user's explicit choice, or None. Order: argument, then
     ``$FDP_DEFAULT_DEVICE``, then the first ``[device] default`` among the
-    config files: ``fdp.toml`` (walking up from cwd), the environment file
-    ``<sys.prefix>/etc/fdp/config.toml``, then ``~/.fdp/config.toml``.
+    config files: ``fdp.toml`` (walking up from cwd), ``~/.fdp/config.toml``,
+    then the environment file ``<sys.prefix>/etc/fdp/config.toml``.
 
     The sole installed device is deliberately not a fallback here; callers
     decide what "no explicit choice" means. A name is not validated, so an

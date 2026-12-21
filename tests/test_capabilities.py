@@ -497,11 +497,17 @@ class TestExplicitDefaultFromConfigFiles(CatalogFixture):
         self._envfile("mast")
         self.assertEqual(explicit_device_name(), "d3d")
 
-    def test_environment_file_beats_user_file(self):
+    def test_user_file_beats_environment_file(self):
         from fdp.devices import explicit_device_name
         self._envfile("mast")
         self._user("d3d")
-        self.assertEqual(explicit_device_name(), "mast")
+        self.assertEqual(explicit_device_name(), "d3d")
+
+    def test_project_file_beats_user_file(self):
+        from fdp.devices import explicit_device_name
+        self._project("d3d")
+        self._user("mast")
+        self.assertEqual(explicit_device_name(), "d3d")
 
     def test_env_var_beats_every_file(self):
         from fdp.devices import explicit_device_name
