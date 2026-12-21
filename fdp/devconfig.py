@@ -26,18 +26,14 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-PREFIX = "FDP_DEV_"
-DEFAULT_VAR = "FDP_DEFAULT_DEVICE"
+from fdp_schema.devenv import DEFAULT_VAR, PREFIX
+from fdp_schema.devenv import env_prefix as prefix
+
 PROJECT_FILE = "fdp.toml"
 
 
 class ConfigError(ValueError):
     """A config layer is malformed or names a device that is not installed."""
-
-
-def prefix(name: str) -> str:
-    """``FDP_DEV_<DEV>_`` for a device name."""
-    return PREFIX + re.sub(r"[^A-Za-z0-9_]", "_", name).upper() + "_"
 
 
 def parse_dev_env(env, names) -> "dict[str, dict[str, str]]":

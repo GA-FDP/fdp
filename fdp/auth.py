@@ -36,6 +36,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
+from fdp_schema.devenv import decode_exp, expired_jwt, token_unexpired
+from fdp_schema.devenv import stored_token as _stored_token
+
 
 def _claims(token) -> dict:
     """A JWT's payload as a dict, or {} if it is not a decodable JWT.
@@ -47,16 +50,6 @@ def _claims(token) -> dict:
     except (IndexError, ValueError, TypeError, AttributeError, json.JSONDecodeError):
         return {}
     return claims if isinstance(claims, dict) else {}
-
-
-def decode_exp(token: str) -> "int | None":
-    """Return a JWT's 'exp' claim (unix seconds), or None if the token is
-    not a decodable JWT or carries no exp. No signature verification."""
-    exp = _claims(token).get("exp")
-    try:
-        return int(exp) if exp is not None else None
-    except (TypeError, ValueError):
-        return None
 
 
 def create_prefixes(token) -> "list[str]":
@@ -88,15 +81,14 @@ def bearer_env(handle) -> "str | None":
 
 def _is_unexpired(token: str, margin: int = CACHE_MARGIN_SEC) -> bool:
     """True if the token decodes to a JWT whose exp is at least `margin` seconds in the future."""
-    exp = decode_exp(token)
-    return exp is not None and exp >= time.time() + margin
+    return token_unexpired(token, margin)
 
 
 def _is_expired_jwt(token: str) -> bool:
     """True iff `token` decodes to a JWT that is not currently usable (expired
     or within the refresh margin). Opaque / non-JWT tokens (no decodable exp)
     return False, so they are still trusted verbatim."""
-    return decode_exp(token) is not None and not _is_unexpired(token)
+    return expired_jwt(token, CACHE_MARGIN_SEC)
 
 
 def _cache_path(handle) -> Path:
@@ -147,18 +139,7 @@ def stored_token(handle) -> "str | None":
     ~/.fdp/token. Never reads the environment."""
     if bearer_env(handle) is None:
         return None
-    cached = _read_token_file(_cache_path(handle))
-    if cached and _is_unexpired(cached):
-        return cached
-    legacy_path = Path.home() / ".fdp" / "token"
-    legacy = _read_token_file(legacy_path)
-    if legacy:
-        if _is_unexpired(legacy):
-            return legacy
-        warnings.warn(
-            f"{legacy_path} exists but is expired or not a valid JWT; "
-            "run `fdp login` to refresh.")
-    return None
+    return _stored_token(handle.schema.name)
 
 
 def get_valid_token(handle, explicit=None) -> "str | None":
